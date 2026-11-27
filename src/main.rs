@@ -1,0 +1,549 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod capture;
+mod chat;
+mod claude;
+mod config;
+mod pet;
+mod petwin;
+mod sprites;
+mod tray;
+mod win;
+
+use chat::{ChatState, Pending, Role};
+use config::Config;
+use eframe::egui::{self, Pos2, ViewportCommand, pos2};
+use pet::{Pet, State};
+use petwin::{BubbleSpec, Event, MenuCmd, PetWindow};
+use sprites::{FRAME, Sheet};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::time::{Duration, Instant};
+
+const CHAT_TITLE: &str = "ClaudePet Chat";
+/// Largura da janela do pet (px lógicos): cabe o balão.
+const WIN_W: f32 = 270.0;
+/// Espaço acima do sprite para o balão (px lógicos).
+const BUBBLE_SPACE: f32 = 72.0;
+/// Folga abaixo dos pés: 1/16 da altura do quadro (2 px num quadro de 32).
+const FOOT_PAD_FRAC: f32 = 1.0 / 16.0;
+const CHAT_SIZE: [f32; 2] = [380.0, 520.0];
+const HOST_TITLE: &str = "ClaudePet Host";
+
+struct Startup {
+    claude_path: Option<PathBuf>,
+    warning: Option<String>,
+}
+
+struct PetApp {
+    cfg: Config,
+    sheet: Sheet,
+    pet: Pet,
+    petwin: Option<PetWindow>,
+    tray: Option<tray::Tray>,
+    start: Instant,
+    last_time: f64,
+    last_bounds: f64,
+    last_topmost: f64,
+    floor: f32,
+    work_left: f32,
+    work_right: f32,
+    chat: ChatState,
+    chat_hwnd: Option<windows::Win32::Foundation::HWND>,
+    /// Posição (px lógicos) em que o chat abre.
+    chat_pos: Pos2,
+    icon: Arc<egui::IconData>,
+    claude_path: Option<PathBuf>,
+    auth_warning: Option<String>,
+    startup_rx: Option<Receiver<Startup>>,
+}
+
+impl PetApp {
+    fn new(cc: &eframe::CreationContext<'_>, cfg: Config, icon: Arc<egui::IconData>) -> Self {
+        install_fallback_fonts(&cc.egui_ctx);
+        let (_, work) = win::monitor_at(0, 0);
+        let start_x = (work.right - 260) as f32;
+
+        // Localiza o claude.exe e verifica o login em segundo plano.
+        let (tx, rx) = mpsc::channel();
+        let configured = cfg.claude_path.clone();
+        let ctx = cc.egui_ctx.clone();
+        std::thread::spawn(move || {
+            let claude_path = claude::find_claude(configured.as_deref());
+            let warning = match &claude_path {
+                None => Some("Não encontrei o claude.exe. Instale o Claude Code ou defina claude_path no config.toml.".into()),
+                Some(p) => {
+                    let wd = config::work_dir();
+                    let _ = std::fs::create_dir_all(&wd);
+                    claude::check_auth(p, &wd)
+                }
+            };
+            let _ = tx.send(Startup { claude_path, warning });
+            ctx.request_repaint();
+        });
+
+        cc.egui_ctx.request_repaint();
+        Self {
+            cfg,
+            sheet: Sheet::load(),
+            pet: Pet::new(start_x, 0.0, 30.0),
+            petwin: PetWindow::create(cc.egui_ctx.clone()),
+            tray: tray::Tray::new(),
+            start: Instant::now(),
+            last_time: 0.0,
+            last_bounds: -10.0,
+            last_topmost: 0.0,
+            floor: work.bottom as f32,
+            work_left: work.left as f32,
+            work_right: work.right as f32,
+            chat: ChatState::default(),
+            chat_hwnd: None,
+            chat_pos: pos2(100.0, 100.0),
+            icon,
+            claude_path: None,
+            auth_warning: None,
+            startup_rx: Some(rx),
+        }
+    }
+
+    fn now(&self) -> f64 {
+        self.start.elapsed().as_secs_f64()
+    }
+
+    fn dpi(&self) -> f32 {
+        self.petwin.as_ref().map_or(1.0, |w| w.dpi_scale())
+    }
+
+    /// Altura do sprite na tela (px físicos): 32 px lógicos * scale, qualquer que seja o quadro.
+    fn sprite_px(&self) -> f32 {
+        (FRAME as f32 * self.cfg.scale * self.dpi()).round().max(8.0)
+    }
+
+    fn refresh_bounds(&mut self) {
+        let probe_y = (self.floor - 4.0) as i32;
+        let (_, work) = win::monitor_at(self.pet.x as i32, probe_y);
+        // Chão = topo da barra de tarefas (base da área de trabalho).
+        self.floor = work.bottom as f32;
+        self.work_left = work.left as f32;
+        self.work_right = work.right as f32;
+    }
+
+    fn open_chat(&mut self, ctx: &egui::Context) {
+        if self.chat.open {
+            ctx.send_viewport_cmd_to(chat_id(), ViewportCommand::Focus);
+            return;
+        }
+        // posição (px lógicos): centralizado acima do pet, dentro da área de trabalho
+        let dpi = self.dpi();
+        let x = (self.pet.x / dpi - CHAT_SIZE[0] / 2.0).clamp(
+            self.work_left / dpi + 8.0,
+            (self.work_right / dpi - CHAT_SIZE[0] - 8.0).max(self.work_left / dpi),
+        );
+        let y = ((self.floor - self.sprite_px()) / dpi - CHAT_SIZE[1] - 60.0).max(8.0);
+        self.chat.open = true;
+        self.chat.focus_input = true;
+        self.chat.send_shot = self.cfg.capture_default;
+        if self.chat.messages.is_empty() {
+            self.chat.push(
+                Role::Pet,
+                "Oi! 👋 Sou o ClaudePet. Me pergunte qualquer coisa sobre o que está na sua tela.",
+            );
+        }
+        // o print é tirado antes do chat aparecer
+        if self.chat.send_shot {
+            self.recapture(ctx);
+        }
+        self.chat_pos = pos2(x, y);
+        ctx.request_repaint();
+    }
+
+    fn hide_chat(&mut self) {
+        self.chat.open = false;
+        self.chat_hwnd = None;
+    }
+
+    fn quit(&mut self) -> ! {
+        self.tray = None;
+        self.petwin = None;
+        std::process::exit(0);
+    }
+
+    fn recapture(&mut self, ctx: &egui::Context) {
+        let y = (self.floor - 4.0) as i32;
+        match capture::take(self.pet.x as i32, y, &config::work_dir()) {
+            Ok(shot) => {
+                let tex = ctx.load_texture("shot", shot.thumb, egui::TextureOptions::LINEAR);
+                self.chat.shot = Some((shot.path, tex));
+                self.chat.shot_sent = false;
+            }
+            Err(e) => self.chat.push(Role::System, format!("Não consegui capturar a tela: {e}")),
+        }
+    }
+
+    fn send(&mut self, ctx: &egui::Context, text: String, force_fresh_shot: bool) {
+        if self.chat.pending.is_some() {
+            return;
+        }
+        let Some(claude_path) = self.claude_path.clone() else {
+            self.chat.push(
+                Role::System,
+                self.auth_warning
+                    .clone()
+                    .unwrap_or_else(|| "Ainda procurando o claude.exe… tente de novo em instantes.".into()),
+            );
+            return;
+        };
+        if force_fresh_shot {
+            self.chat.send_shot = true;
+            self.recapture(ctx);
+        } else if self.chat.send_shot && self.chat.shot.is_none() {
+            self.recapture(ctx);
+        }
+        let screenshot = (self.chat.send_shot && !self.chat.shot_sent)
+            .then(|| self.chat.shot.as_ref().map(|(p, _)| p.clone()))
+            .flatten();
+
+        self.chat.push(Role::User, text.clone());
+        let attached_shot = screenshot.is_some();
+        if attached_shot {
+            self.chat.shot_sent = true;
+        }
+        let req = claude::Request {
+            claude_path,
+            work_dir: config::work_dir(),
+            model: self.cfg.model.clone(),
+            prompt: text,
+            screenshot,
+            session_id: self.chat.session_id.clone(),
+        };
+        self.chat.pending = Some(Pending { rx: claude::ask(req, ctx.clone()), attached_shot });
+        self.pet.thinking = true;
+        self.pet.sleeping = false;
+    }
+
+    fn poll_background(&mut self, ctx: &egui::Context, now: f64) {
+        if let Some(rx) = &self.startup_rx {
+            if let Ok(s) = rx.try_recv() {
+                self.claude_path = s.claude_path;
+                self.auth_warning = s.warning;
+                self.startup_rx = None;
+            }
+        }
+
+        let res = self.chat.pending.as_ref().map(|p| p.rx.try_recv());
+        match res {
+            Some(Ok(result)) => {
+                let attached = self.chat.pending.take().map(|p| p.attached_shot).unwrap_or(false);
+                self.pet.thinking = false;
+                match result {
+                    Ok(reply) => {
+                        if reply.session_id.is_some() {
+                            self.chat.session_id = reply.session_id;
+                        }
+                        self.chat.push(Role::Pet, reply.text);
+                        self.pet.set_state(State::Talk, now, 3.0);
+                        if !self.chat.open {
+                            self.pet.show_bubble("Respondi! Clique para ver.", now, 15.0, false);
+                        }
+                    }
+                    Err(e) => {
+                        if attached {
+                            self.chat.shot_sent = false;
+                        }
+                        self.chat.push(Role::System, e);
+                    }
+                }
+                ctx.request_repaint();
+            }
+            Some(Err(TryRecvError::Disconnected)) => {
+                self.chat.pending = None;
+                self.pet.thinking = false;
+            }
+            _ => {}
+        }
+    }
+
+    fn handle_tray(&mut self, ctx: &egui::Context) {
+        let Some(tray) = &self.tray else { return };
+        for action in tray.poll() {
+            match action {
+                tray::Action::OpenChat => self.open_chat(ctx),
+                tray::Action::TogglePause => {
+                    self.pet.paused = !self.pet.paused;
+                    if self.pet.paused {
+                        self.pet.bubble = None;
+                    }
+                    if let Some(t) = &self.tray {
+                        t.set_paused(self.pet.paused);
+                    }
+                }
+                tray::Action::OpenConfig => {
+                    let _ = Config::load(); // garante que o arquivo existe
+                    let _ = std::process::Command::new("notepad.exe")
+                        .arg(config::config_path())
+                        .spawn();
+                }
+                tray::Action::ReloadConfig => {
+                    self.cfg = Config::load();
+                    self.startup_rx = None;
+                    if let Some(p) = claude::find_claude(self.cfg.claude_path.as_deref()) {
+                        self.claude_path = Some(p);
+                    }
+                    self.pet.next_tip_at = self.now() + self.cfg.tip_interval_secs();
+                }
+                tray::Action::Quit => self.quit(),
+            }
+        }
+    }
+
+    fn handle_pet_events(&mut self, ctx: &egui::Context, now: f64) {
+        for ev in petwin::take_events() {
+            match ev {
+                Event::DragStart => self.pet.start_drag(now),
+                Event::DragMove => {} // posição lida do cursor a cada frame
+                Event::DragEnd => self.pet.release(now),
+                Event::Click => {
+                    if self.pet.sleeping {
+                        self.pet.wake(now);
+                        self.pet.show_bubble("Bom dia! Já acordei.", now, 3.0, false);
+                    } else if self.pet.is_dizzy(now) {
+                        self.pet.show_bubble("Ai, tô zonzo… calma aí!", now, 3.0, false);
+                    } else {
+                        self.pet.bubble = None;
+                        self.pet.next_tip_at = now + self.cfg.tip_interval_secs();
+                        self.open_chat(ctx);
+                    }
+                }
+                Event::Menu(MenuCmd::OpenChat) => {
+                    if self.pet.sleeping {
+                        self.pet.wake(now);
+                    }
+                    self.open_chat(ctx);
+                }
+                Event::Menu(MenuCmd::Sleep) => self.pet.sleep(),
+                Event::Menu(MenuCmd::Wake) => self.pet.wake(now),
+                Event::Menu(MenuCmd::Quit) => self.quit(),
+            }
+        }
+    }
+
+    /// Simulação + desenho do pet. Roda mesmo com a janela do chat oculta.
+    fn tick(&mut self, ctx: &egui::Context) {
+        let now = self.now();
+        let dt = (now - self.last_time).clamp(0.0, 0.1) as f32;
+        self.last_time = now;
+
+        if now - self.last_bounds > 2.0 {
+            self.last_bounds = now;
+            self.refresh_bounds();
+        }
+        self.handle_tray(ctx);
+        self.handle_pet_events(ctx, now);
+        self.poll_background(ctx, now);
+
+        let dpi = self.dpi();
+        let sprite_px = self.sprite_px();
+        let k = sprite_px / self.sheet.fh as f32;
+        let half = sprite_px * 0.4;
+        let bounds = (self.work_left + half, self.work_right - half);
+        let cfg = &self.cfg;
+        self.pet.update(
+            dt,
+            now,
+            bounds,
+            cfg.walk_speed * dpi,
+            2600.0 * dpi,
+            self.chat.open,
+            || cfg.tip_interval_secs(),
+        );
+        if self.pet.dragging {
+            let (cx, cy) = win::cursor_pos();
+            let x = (cx as f32).clamp(bounds.0, bounds.1.max(bounds.0));
+            let lift = self.floor - cy as f32 - sprite_px * 0.35;
+            self.pet.drag_to(x, lift, now, 30.0 * dpi);
+        }
+        petwin::set_menu_sleeping(self.pet.sleeping);
+
+        // --- desenho ----------------------------------------------------------
+        let Some(pw) = self.petwin.as_mut() else { return };
+        let win_w = (WIN_W * dpi).round() as i32;
+        let win_h = sprite_px as i32 + (BUBBLE_SPACE * dpi).round() as i32;
+        let left = (self.pet.x - win_w as f32 / 2.0).round() as i32;
+        let top = (self.floor - win_h as f32 + sprite_px * FOOT_PAD_FRAC - self.pet.lift).round() as i32;
+        let frame = self.sheet.frame_origin(self.pet.anim(now), now);
+        let bubble = self
+            .pet
+            .bubble
+            .as_ref()
+            .map(|b| BubbleSpec { text: &b.text, tip: b.tip });
+        pw.render(&self.sheet, frame, self.pet.dir < 0.0, k, win_w, win_h, left, top, bubble, dpi);
+        if now - self.last_topmost > 3.0 {
+            self.last_topmost = now;
+            pw.keep_topmost();
+        }
+    }
+}
+
+impl eframe::App for PetApp {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.tick(ctx);
+        ctx.request_repaint_after(Duration::from_millis(33));
+    }
+
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        [0.0, 0.0, 0.0, 0.0]
+    }
+
+    /// A janela raiz do eframe é só uma âncora invisível de 1 px (precisa estar "na tela" para o
+    /// eframe processar comandos). O chat é um viewport próprio, criado quando você clica no pet.
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        if ui.input(|i| i.viewport().close_requested()) {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose); // Alt+F4 na âncora não fecha o app
+        }
+        if !self.chat.open {
+            return;
+        }
+
+        let builder = egui::ViewportBuilder::default()
+            .with_title(CHAT_TITLE)
+            .with_inner_size(CHAT_SIZE)
+            .with_min_inner_size([300.0, 340.0])
+            .with_position(self.chat_pos)
+            .with_always_on_top()
+            .with_icon(self.icon.clone());
+        let model = self.cfg.model.clone();
+        let warning = self.auth_warning.clone();
+        let chat_state = &mut self.chat;
+        let actions = ctx.show_viewport_immediate(chat_id(), builder, |ui, _class| {
+            chat::ui(chat_state, ui, &model, warning.as_deref())
+        });
+        if self.chat_hwnd.is_none() {
+            if let Some(h) = win::find_window(CHAT_TITLE) {
+                win::exclude_from_capture(h);
+                self.chat_hwnd = Some(h);
+            }
+        }
+        for a in actions {
+            match a {
+                chat::Action::Send(text) => self.send(&ctx, text, false),
+                chat::Action::TipAboutScreen => self.send(&ctx, chat::TIP_PROMPT.into(), true),
+                chat::Action::Recapture => self.recapture(&ctx),
+                chat::Action::NewChat => {
+                    self.chat.session_id = None;
+                    self.chat.messages.clear();
+                    self.chat.shot_sent = false;
+                    self.chat.push(Role::Pet, "Conversa nova! Sobre o que vamos falar? 🙂");
+                }
+                chat::Action::Close => self.hide_chat(),
+            }
+        }
+    }
+}
+
+/// Fontes do Windows como fallback para emojis/símbolos (a fonte padrão do egui não tem 💡 etc.).
+fn chat_id() -> egui::ViewportId {
+    egui::ViewportId::from_hash_of("claudepet-chat")
+}
+
+fn install_fallback_fonts(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    let windir = std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".into());
+    for (name, file) in [("segoe_symbol", "seguisym.ttf"), ("segoe_emoji", "seguiemj.ttf")] {
+        if let Ok(bytes) = std::fs::read(PathBuf::from(&windir).join("Fonts").join(file)) {
+            fonts
+                .font_data
+                .insert(name.into(), Arc::new(egui::FontData::from_owned(bytes)));
+            for fam in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+                fonts.families.entry(fam).or_default().push(name.into());
+            }
+        }
+    }
+    ctx.set_fonts(fonts);
+}
+
+fn selftest(question: Option<String>) {
+    let cfg = Config::load();
+    let Some(claude_path) = claude::find_claude(cfg.claude_path.as_deref()) else {
+        println!("claude.exe não encontrado");
+        return;
+    };
+    let wd = config::work_dir();
+    let _ = std::fs::create_dir_all(&wd);
+    println!("claude: {}\nauth: {:?}", claude_path.display(), claude::check_auth(&claude_path, &wd));
+    let shot = match capture::take(0, 0, &wd) {
+        Ok(s) => {
+            println!("print: {}", s.path.display());
+            Some(s.path)
+        }
+        Err(e) => {
+            println!("captura falhou: {e}");
+            None
+        }
+    };
+    let req = claude::Request {
+        claude_path,
+        work_dir: wd,
+        model: cfg.model,
+        prompt: question.unwrap_or_else(|| "Descreva em uma frase o que aparece na minha tela.".into()),
+        screenshot: shot,
+        session_id: None,
+    };
+    let rx = claude::ask(req, egui::Context::default());
+    match rx.recv() {
+        Ok(Ok(r)) => println!("sessão: {:?}\nresposta: {}", r.session_id, r.text),
+        Ok(Err(e)) => println!("erro: {e}"),
+        Err(e) => println!("canal: {e}"),
+    }
+}
+
+fn main() -> eframe::Result {
+    let args: Vec<String> = std::env::args().collect();
+    // `claude_pet --export-sprite caminho.png` exporta o sprite desenhado em código.
+    if let Some(i) = args.iter().position(|a| a == "--export-sprite") {
+        let out = args.get(i + 1).map(String::as_str).unwrap_or("pet_referencia.png");
+        if let Err(e) = sprites::export_procedural(std::path::Path::new(out)) {
+            eprintln!("erro ao exportar: {e}");
+        }
+        return Ok(());
+    }
+    // `claude_pet --selftest [pergunta]`: print da tela + claude.exe, sem UI (debug).
+    if let Some(i) = args.iter().position(|a| a == "--selftest") {
+        selftest(args.get(i + 1).cloned());
+        return Ok(());
+    }
+    // Instância única.
+    if unsafe {
+        windows::Win32::UI::WindowsAndMessaging::FindWindowW(petwin::CLASS_NAME, windows::core::PCWSTR::null())
+    }
+    .is_ok_and(|h| !h.is_invalid())
+    {
+        return Ok(());
+    }
+
+    let cfg = Config::load();
+    let (rgba, width, height) = sprites::icon_rgba();
+    let icon = Arc::new(egui::IconData { rgba, width, height });
+
+    let options = eframe::NativeOptions {
+        // âncora invisível: 1 px transparente, sem borda, fora da barra de tarefas, mouse atravessa
+        viewport: egui::ViewportBuilder::default()
+            .with_title(HOST_TITLE)
+            .with_inner_size([1.0, 1.0])
+            .with_position([0.0, 0.0])
+            .with_decorations(false)
+            .with_transparent(true)
+            .with_taskbar(false)
+            .with_resizable(false)
+            .with_has_shadow(false)
+            .with_mouse_passthrough(true)
+            .with_icon(icon.clone()),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "ClaudePet",
+        options,
+        Box::new(move |cc| Ok(Box::new(PetApp::new(cc, cfg, icon)))),
+    )
+}

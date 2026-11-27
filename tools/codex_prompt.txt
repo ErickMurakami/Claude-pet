@@ -1,0 +1,27 @@
+Use your image generation tool (gpt-image) to create ONE image: a pixel-art sprite sheet of the
+little orange crab mascot of Claude Code, faithfully following the attached reference image
+(tools/referencia_chatgpt.png): same grid, same poses, same proportions, same character.
+
+Hard requirements:
+- Portrait image 1024x1536. Grid of 6 columns x 8 rows, all cells the same size.
+- Solid flat magenta background #FF00FF everywhere (no gradient, no floor shadow, no grid lines,
+  no text, no labels, no borders, no frame numbers).
+- Crisp pixel art (about 32x32 "big pixels" per cell), flat colors, NO anti-aliasing, no blur.
+- Character: rectangular terracotta-orange body #D97757 with a 1-pixel lighter top edge and a
+  1-pixel darker bottom edge, two vertical black eyes, small rectangular claws on both sides,
+  four thin legs (#B85F44). Always facing right, centered in each cell, the SAME size in every
+  frame, feet always on the same baseline.
+- Empty cells (rows with fewer than 6 frames) must contain only the magenta background.
+
+Rows, left to right:
+1. walk — 6 frames, the 4 legs alternating (1st+3rd / 2nd+4th), body bobs 1 pixel.
+2. idle — 4 frames: breathing (claws up 1 px in frame 2), frame 4 blinking.
+3. talk — 4 frames: happy "^ ^" eyes, claws moving alternately.
+4. think — 4 frames: 0, 1, 2, 3 small white dots rising above the head, to the right.
+5. wave — 4 frames: right claw raised high, waving side to side, happy eyes.
+6. held (picked up by the mouse) — 4 frames: wide surprised eyes, legs dangling and wiggling, claws up.
+7. dizzy — 6 frames: spiral "@" eyes, 3 small yellow stars orbiting above the head, body swaying.
+8. sleep — 4 frames: body lowered with folded legs, closed eyes, white "Z z z" letters rising.
+
+After generating, copy the resulting PNG file to tools/codex_sheet.png in the current working
+directory (overwrite if it exists). Reply with only the final file path.

@@ -1,0 +1,5 @@
+/target
+
+# logs locais da geração de sprites
+tools/codex_run.log
+tools/codex_last_message.txt
