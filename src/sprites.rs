@@ -30,8 +30,13 @@ pub struct Sheet {
 }
 
 impl Sheet {
+    /// Ordem: `assets/` ao lado do .exe (para trocar as sprites sem recompilar) →
+    /// sprites embutidas no .exe → versão desenhada em código.
     pub fn load() -> Self {
         if let Some(s) = Self::load_assets() {
+            return s;
+        }
+        if let Some(s) = Self::from_bytes(EMBEDDED_PNG, EMBEDDED_JSON) {
             return s;
         }
         let (img, anims) = procedural_sheet();
@@ -40,9 +45,14 @@ impl Sheet {
 
     fn load_assets() -> Option<Self> {
         let dir = asset_dir()?;
-        let img = image::open(dir.join("pet.png")).ok()?.to_rgba8();
-        let meta: SheetMeta =
-            serde_json::from_str(&std::fs::read_to_string(dir.join("pet.json")).ok()?).ok()?;
+        let png = std::fs::read(dir.join("pet.png")).ok()?;
+        let json = std::fs::read_to_string(dir.join("pet.json")).ok()?;
+        Self::from_bytes(&png, &json)
+    }
+
+    fn from_bytes(png: &[u8], json: &str) -> Option<Self> {
+        let img = image::load_from_memory(png).ok()?.to_rgba8();
+        let meta: SheetMeta = serde_json::from_str(json).ok()?;
         if meta.frame_w == 0 || meta.frame_h == 0 || !meta.animations.contains_key("idle") {
             return None;
         }
@@ -64,10 +74,13 @@ impl Sheet {
     }
 }
 
+/// Sprites geradas (gpt-image via Codex) embutidas no executável.
+const EMBEDDED_PNG: &[u8] = include_bytes!("../assets/pet.png");
+const EMBEDDED_JSON: &str = include_str!("../assets/pet.json");
+
 fn asset_dir() -> Option<PathBuf> {
-    let exe_dir = std::env::current_exe().ok()?.parent()?.join("assets");
-    let dev_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets");
-    [exe_dir, dev_dir].into_iter().find(|d| d.join("pet.png").is_file())
+    let dir = std::env::current_exe().ok()?.parent()?.join("assets");
+    dir.join("pet.png").is_file().then_some(dir)
 }
 
 /// Ícone 32x32 (frame 0 do idle) para a bandeja e janelas.

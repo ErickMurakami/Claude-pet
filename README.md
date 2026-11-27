@@ -22,7 +22,15 @@ filho. O uso conta no limite normal da sua assinatura.
 A janela do pet é uma janela nativa com transparência por pixel: só o mascote aparece, sem nenhum
 retângulo, e o mouse atravessa tudo em volta dele. O pet e o chat não aparecem nos prints.
 
-## Requisitos
+## Baixar e usar (sem compilar)
+1. Baixe o `ClaudePet.exe` em [Releases](../../releases/latest).
+2. Tenha o [Claude Code](https://claude.com/claude-code) instalado e logado com sua conta Claude.
+3. Abra o `ClaudePet.exe`. O caranguejinho aparece em cima da barra de tarefas; para sair, use o
+   botão direito nele → **Fechar ClaudePet**.
+
+As sprites já vêm embutidas no `.exe`. Para trocar, coloque `assets/pet.png` e `assets/pet.json` ao lado dele.
+
+## Requisitos (para compilar)
 - Windows 10 2004+ / 11
 - Rust (o projeto fixa a toolchain `1.100.0-x86_64-pc-windows-gnullvm` em `rust-toolchain.toml`)
 - Claude Code instalado e logado com a conta claude.ai (`claude auth status` deve mostrar `"authMethod": "claude.ai"`)
