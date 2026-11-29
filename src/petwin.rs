@@ -18,6 +18,7 @@ pub const CLASS_NAME: PCWSTR = w!("ClaudePetWnd");
 pub use crate::events::{BubbleSpec, Event, MenuCmd, push, set_waker, take_events};
 
 const ID_CHAT: usize = 1;
+const ID_CUSTOMIZE: usize = 5;
 const ID_SLEEP: usize = 2;
 const ID_WAKE: usize = 3;
 const ID_QUIT: usize = 4;
@@ -94,6 +95,7 @@ unsafe fn show_menu(hwnd: HWND) {
         let Ok(menu) = CreatePopupMenu() else { return };
         let sleeping = SLEEPING.with(|s| s.get());
         let _ = AppendMenuW(menu, MF_STRING, ID_CHAT, w!("💬  Abrir chat"));
+        let _ = AppendMenuW(menu, MF_STRING, ID_CUSTOMIZE, w!("🎨  Personalizar…"));
         if sleeping {
             let _ = AppendMenuW(menu, MF_STRING, ID_WAKE, w!("☀  Acordar"));
         } else {
@@ -116,6 +118,7 @@ unsafe fn show_menu(hwnd: HWND) {
         let _ = DestroyMenu(menu);
         let ev = match cmd.0 as usize {
             ID_CHAT => MenuCmd::OpenChat,
+            ID_CUSTOMIZE => MenuCmd::Customize,
             ID_SLEEP => MenuCmd::Sleep,
             ID_WAKE => MenuCmd::Wake,
             ID_QUIT => MenuCmd::Quit,
@@ -268,6 +271,7 @@ impl PetWindow {
         left: i32,
         top: i32,
         bubble: Option<BubbleSpec>,
+        look: &gfx::Look,
         dpi: f32,
     ) {
         self.ensure_dib(win_w, win_h);
@@ -276,7 +280,7 @@ impl PetWindow {
         }
         self.buf().fill(0);
 
-        let sp = gfx::draw_sprite(self, sheet, frame, flip, k);
+        let sp = gfx::draw_sprite(self, sheet, frame, flip, k, look);
 
         if let Some(b) = bubble {
             // ponta do balão logo acima da cabeça (≈ 15% do quadro abaixo do topo)

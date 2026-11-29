@@ -168,13 +168,14 @@ impl PetWindow {
         left: i32,
         top: i32,
         bubble: Option<BubbleSpec>,
+        look: &gfx::Look,
         dpi: f32,
     ) {
         let Some(conn) = crate::win::conn() else { return };
         self.ensure_buf(win_w, win_h);
         self.buf.fill(0);
 
-        let sp = gfx::draw_sprite(self, sheet, frame, flip, k);
+        let sp = gfx::draw_sprite(self, sheet, frame, flip, k, look);
         if let Some(b) = bubble {
             self.draw_bubble(b, win_w / 2, sp.y0 + (sp.h as f32 * 0.16) as i32, dpi);
         }

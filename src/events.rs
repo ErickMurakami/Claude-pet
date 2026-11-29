@@ -19,6 +19,7 @@ pub enum Event {
 #[derive(Debug, Clone, Copy)]
 pub enum MenuCmd {
     OpenChat,
+    Customize,
     Sleep,
     Wake,
     Quit,

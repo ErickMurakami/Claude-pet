@@ -6,6 +6,7 @@ mod claude;
 mod config;
 mod events;
 mod gfx;
+mod hats;
 mod pet;
 #[cfg_attr(windows, path = "petwin.rs")]
 #[cfg_attr(not(windows), path = "petwin_x11.rs")]
@@ -19,6 +20,8 @@ mod win;
 use chat::{ChatState, Pending, Role};
 use config::Config;
 use eframe::egui::{self, Pos2, ViewportCommand, pos2};
+use gfx::Look;
+use hats::Hat;
 use pet::{Pet, State};
 use petwin::{BubbleSpec, Event, MenuCmd, PetWindow};
 use sprites::{FRAME, Sheet};
@@ -36,6 +39,14 @@ const BUBBLE_SPACE: f32 = 72.0;
 const FOOT_PAD_FRAC: f32 = 1.0 / 16.0;
 const CHAT_SIZE: [f32; 2] = [380.0, 520.0];
 const HOST_TITLE: &str = "ClaudePet Host";
+const CUSTOMIZE_SIZE: [f32; 2] = [360.0, 470.0];
+
+/// Janela "Personalizar": edição do nome e do chapéu antes de salvar.
+struct Customize {
+    name: String,
+    hat: Hat,
+    preview: Option<(Hat, egui::TextureHandle)>,
+}
 
 struct Startup {
     claude_path: Option<PathBuf>,
@@ -61,6 +72,7 @@ struct PetApp {
     /// Posição (px físicos do cursor) do menu de contexto aberto (Linux).
     menu_pos: Option<Pos2>,
     menu_focused: bool,
+    customize: Option<Customize>,
     /// Posição (px lógicos) em que o chat abre.
     chat_pos: Pos2,
     icon: Arc<egui::IconData>,
@@ -111,6 +123,7 @@ impl PetApp {
             chat_excluded: false,
             menu_pos: None,
             menu_focused: false,
+            customize: None,
             chat_pos: pos2(100.0, 100.0),
             icon,
             claude_path: None,
@@ -159,7 +172,10 @@ impl PetApp {
         if self.chat.messages.is_empty() {
             self.chat.push(
                 Role::Pet,
-                "Oi! 👋 Sou o ClaudePet. Me pergunte qualquer coisa sobre o que está na sua tela.",
+                format!(
+                    "Oi! 👋 Sou o {}. Me pergunte qualquer coisa sobre o que está na sua tela.",
+                    self.cfg.pet_name
+                ),
             );
         }
         // o print é tirado antes do chat aparecer
@@ -232,6 +248,7 @@ impl PetApp {
             model: self.cfg.model.clone(),
             prompt: text,
             screenshot,
+            pet_name: self.cfg.pet_name.clone(),
             session_id: self.chat.session_id.clone(),
         };
         self.chat.pending = Some(Pending { rx: claude::ask(req, ctx.clone()), attached_shot });
@@ -292,6 +309,7 @@ impl PetApp {
     fn do_action(&mut self, ctx: &egui::Context, action: tray::Action) {
         match action {
             tray::Action::OpenChat => self.open_chat(ctx),
+            tray::Action::Customize => self.open_customize(ctx),
             tray::Action::TogglePause => {
                 self.pet.paused = !self.pet.paused;
                 if self.pet.paused {
@@ -347,6 +365,7 @@ impl PetApp {
                     }
                     self.open_chat(ctx);
                 }
+                Event::Menu(MenuCmd::Customize) => self.open_customize(ctx),
                 Event::Menu(MenuCmd::Sleep) => self.pet.sleep(),
                 Event::Menu(MenuCmd::Wake) => self.pet.wake(now),
                 Event::Menu(MenuCmd::Quit) => self.quit(),
@@ -403,7 +422,8 @@ impl PetApp {
             .bubble
             .as_ref()
             .map(|b| BubbleSpec { text: &b.text, tip: b.tip });
-        pw.render(&self.sheet, frame, self.pet.dir < 0.0, k, win_w, win_h, left, top, bubble, dpi);
+        let look = Look { hat: self.cfg.hat };
+        pw.render(&self.sheet, frame, self.pet.dir < 0.0, k, win_w, win_h, left, top, bubble, &look, dpi);
         if now - self.last_topmost > 3.0 {
             self.last_topmost = now;
             pw.keep_topmost();
@@ -429,6 +449,7 @@ impl eframe::App for PetApp {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose); // Alt+F4 na âncora não fecha o app
         }
         self.context_menu(&ctx);
+        self.customize_window(&ctx);
         if !self.chat.open {
             return;
         }
@@ -441,10 +462,11 @@ impl eframe::App for PetApp {
             .with_always_on_top()
             .with_icon(self.icon.clone());
         let model = self.cfg.model.clone();
+        let name = self.cfg.pet_name.clone();
         let warning = self.auth_warning.clone();
         let chat_state = &mut self.chat;
         let actions = ctx.show_viewport_immediate(chat_id(), builder, |ui, _class| {
-            chat::ui(chat_state, ui, &model, warning.as_deref())
+            chat::ui(chat_state, ui, &name, &model, warning.as_deref())
         });
         if !self.chat_excluded {
             self.chat_excluded = win::exclude_window_by_title(CHAT_TITLE);
@@ -460,6 +482,7 @@ impl eframe::App for PetApp {
                     self.chat.shot_sent = false;
                     self.chat.push(Role::Pet, "Conversa nova! Sobre o que vamos falar? 🙂");
                 }
+                chat::Action::Customize => self.open_customize(&ctx),
                 chat::Action::Close => self.hide_chat(),
             }
         }
@@ -467,11 +490,99 @@ impl eframe::App for PetApp {
 }
 
 impl PetApp {
+    fn open_customize(&mut self, ctx: &egui::Context) {
+        if self.customize.is_none() {
+            self.customize = Some(Customize { name: self.cfg.pet_name.clone(), hat: self.cfg.hat, preview: None });
+        }
+        ctx.send_viewport_cmd_to(customize_id(), ViewportCommand::Focus);
+        ctx.request_repaint();
+    }
+
+    /// Imagem do mascote (parado, olhando para a frente) com o chapéu escolhido.
+    fn preview_image(&self, hat: Hat) -> egui::ColorImage {
+        const K: f32 = 3.0;
+        let (fw, fh) = (self.sheet.fw as f32, self.sheet.fh as f32);
+        let mut r = gfx::Raster::new((fw * K) as i32 + 20, (fh * K) as i32 + 60);
+        let frame = self.sheet.frame_origin("idle", 0.0);
+        gfx::draw_sprite(&mut r, &self.sheet, frame, false, K, &Look { hat });
+        egui::ColorImage::from_rgba_unmultiplied([r.w as usize, r.h as usize], &r.rgba)
+    }
+
+    fn customize_window(&mut self, ctx: &egui::Context) {
+        let Some(mut st) = self.customize.take() else { return };
+        if st.preview.as_ref().is_none_or(|(h, _)| *h != st.hat) {
+            let tex = ctx.load_texture("customize-preview", self.preview_image(st.hat), egui::TextureOptions::NEAREST);
+            st.preview = Some((st.hat, tex));
+        }
+        let dpi = self.dpi();
+        let pos = pos2(
+            (self.pet.x / dpi - CUSTOMIZE_SIZE[0] / 2.0)
+                .clamp(self.work_left / dpi + 8.0, (self.work_right / dpi - CUSTOMIZE_SIZE[0] - 8.0).max(8.0)),
+            ((self.floor - self.sprite_px()) / dpi - CUSTOMIZE_SIZE[1] - 60.0).max(8.0),
+        );
+        let builder = egui::ViewportBuilder::default()
+            .with_title("Personalizar")
+            .with_inner_size(CUSTOMIZE_SIZE)
+            .with_position(pos)
+            .with_resizable(false)
+            .with_always_on_top()
+            .with_icon(self.icon.clone());
+        let (mut save, mut cancel) = (false, false);
+        ctx.show_viewport_immediate(customize_id(), builder, |ui, _class| {
+            cancel = ui.input(|i| i.viewport().close_requested() || i.key_pressed(egui::Key::Escape));
+            egui::CentralPanel::default().show(ui, |ui| {
+                ui.vertical_centered(|ui| {
+                    if let Some((_, tex)) = &st.preview {
+                        ui.add(egui::Image::new(tex).fit_to_exact_size(tex.size_vec2()));
+                    }
+                });
+                ui.add_space(6.0);
+                ui.label("Nome");
+                let resp = ui.add(
+                    egui::TextEdit::singleline(&mut st.name)
+                        .hint_text(config::DEFAULT_NAME)
+                        .char_limit(config::MAX_NAME_CHARS)
+                        .desired_width(f32::INFINITY),
+                );
+                if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    save = true;
+                }
+                ui.add_space(8.0);
+                ui.label("Chapéu");
+                ui.horizontal_wrapped(|ui| {
+                    for h in hats::ALL {
+                        ui.selectable_value(&mut st.hat, h, h.label());
+                    }
+                });
+                ui.add_space(12.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Salvar").clicked() {
+                        save = true;
+                    }
+                    if ui.button("Cancelar").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        });
+        if save {
+            self.cfg.pet_name = config::clean_name(&st.name);
+            self.cfg.hat = st.hat;
+            self.cfg.save();
+            let name = self.cfg.pet_name.clone();
+            let now = self.now();
+            self.pet.show_bubble(&format!("Prazer, eu sou {name}!"), now, 4.0, false);
+        } else if !cancel {
+            self.customize = Some(st);
+        }
+        ctx.request_repaint();
+    }
+
     /// Menu do botão direito (Linux): uma janelinha egui sem moldura que fecha ao perder o foco.
     fn context_menu(&mut self, ctx: &egui::Context) {
         let Some(cursor) = self.menu_pos else { return };
         let dpi = self.dpi();
-        let (w, h) = (210.0, 7.0 * 30.0 + 14.0);
+        let (w, h) = (210.0, 8.0 * 30.0 + 14.0);
         let pos = pos2(
             (cursor.x / dpi - w / 2.0).clamp(self.work_left / dpi, (self.work_right / dpi - w).max(0.0)),
             (cursor.y / dpi - h - 8.0).max(0.0),
@@ -502,6 +613,7 @@ impl PetApp {
                     }
                 };
                 item(ui, "💬  Abrir chat", MenuChoice::Menu(MenuCmd::OpenChat));
+                item(ui, "🎨  Personalizar…", MenuChoice::Action(tray::Action::Customize));
                 if sleeping {
                     item(ui, "☀  Acordar", MenuChoice::Menu(MenuCmd::Wake));
                 } else {
@@ -528,6 +640,7 @@ impl PetApp {
                 }
                 self.open_chat(ctx);
             }
+            Some(MenuChoice::Menu(MenuCmd::Customize)) => self.open_customize(ctx),
             Some(MenuChoice::Menu(MenuCmd::Sleep)) => self.pet.sleep(),
             Some(MenuChoice::Menu(MenuCmd::Wake)) => self.pet.wake(now),
             Some(MenuChoice::Menu(MenuCmd::Quit)) => self.quit(),
@@ -540,6 +653,10 @@ impl PetApp {
 enum MenuChoice {
     Menu(MenuCmd),
     Action(tray::Action),
+}
+
+fn customize_id() -> egui::ViewportId {
+    egui::ViewportId::from_hash_of("claudepet-customize")
 }
 
 fn menu_id() -> egui::ViewportId {
@@ -622,6 +739,7 @@ fn selftest(question: Option<String>) {
         prompt: question.unwrap_or_else(|| "Descreva em uma frase o que aparece na minha tela.".into()),
         screenshot: shot,
         session_id: None,
+        pet_name: cfg.pet_name.clone(),
     };
     let rx = claude::ask(req, egui::Context::default());
     match rx.recv() {

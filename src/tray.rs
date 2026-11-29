@@ -4,6 +4,7 @@
 #[cfg_attr(not(windows), allow(dead_code))]
 pub enum Action {
     OpenChat,
+    Customize,
     TogglePause,
     OpenConfig,
     ReloadConfig,
@@ -28,12 +29,14 @@ impl Tray {
     pub fn new() -> Option<Self> {
         let menu = Menu::new();
         let chat = MenuItem::with_id("chat", "Abrir chat", true, None);
+        let custom = MenuItem::with_id("customize", "Personalizar…", true, None);
         let pause_item = MenuItem::with_id("pause", "Pausar", true, None);
         let cfg = MenuItem::with_id("config", "Abrir config", true, None);
         let reload = MenuItem::with_id("reload", "Recarregar config", true, None);
         let quit = MenuItem::with_id("quit", "Sair", true, None);
         menu.append_items(&[
             &chat,
+            &custom,
             &pause_item,
             &PredefinedMenuItem::separator(),
             &cfg,
@@ -63,6 +66,7 @@ impl Tray {
         while let Ok(ev) = MenuEvent::receiver().try_recv() {
             out.push(match ev.id.0.as_str() {
                 "chat" => Action::OpenChat,
+                "customize" => Action::Customize,
                 "pause" => Action::TogglePause,
                 "config" => Action::OpenConfig,
                 "reload" => Action::ReloadConfig,

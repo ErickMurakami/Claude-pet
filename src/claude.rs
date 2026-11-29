@@ -13,11 +13,16 @@ use std::time::{Duration, Instant};
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const TIMEOUT: Duration = Duration::from_secs(150);
 
-const PERSONA: &str = "Você é o ClaudePet, um mascote simpático que mora em cima da barra de tarefas do \
+fn persona(name: &str) -> String {
+    format!(
+        "Você é o {name}, um mascote simpático que mora em cima da barra de tarefas do \
 computador do usuário. Responda SEMPRE em português do Brasil, de forma curta, prática e amigável \
 (no máximo ~6 frases ou uma listinha curta), em texto simples, sem tabelas nem cabeçalhos markdown. \
 Quando receber o caminho de uma captura de tela, use a ferramenta Read para olhar a imagem antes de \
-responder e baseie a dica no que está visível. Nunca peça para o usuário colar a imagem.";
+responder e baseie a dica no que está visível. Nunca peça para o usuário colar a imagem. \
+Se perguntarem seu nome, diga que é {name}."
+    )
+}
 
 #[derive(Debug, Clone)]
 pub struct Request {
@@ -26,6 +31,8 @@ pub struct Request {
     pub model: String,
     pub prompt: String,
     pub screenshot: Option<PathBuf>,
+    /// Nome do mascote (personalizável).
+    pub pet_name: String,
     pub session_id: Option<String>,
 }
 
@@ -151,7 +158,7 @@ fn run(req: &Request) -> Result<Reply, String> {
         "--allowedTools",
         "Read",
         "--append-system-prompt",
-        PERSONA,
+        &persona(&req.pet_name),
     ]);
     if let Some(id) = &req.session_id {
         cmd.args(["--resume", id]);

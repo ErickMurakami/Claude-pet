@@ -74,6 +74,32 @@ impl Sheet {
     }
 }
 
+impl Sheet {
+    /// Topo da cabeça no quadro: (x do centro, y da primeira linha do corpo), em px do quadro, sem espelhar.
+    /// Ignora estrelinhas, "Z", pontinhos e a garra levantada olhando só para o laranja do corpo.
+    pub fn head_anchor(&self, frame: (u32, u32)) -> Option<(i32, i32)> {
+        let is_body = |x: u32, y: u32| {
+            let p = self.img.get_pixel(frame.0 + x, frame.1 + y).0;
+            p[3] > 200 && p[0] > 150 && p[0] as i32 > p[1] as i32 + 45 && p[2] < 125
+        };
+        for y in 0..self.fh {
+            let xs: Vec<u32> = (0..self.fw).filter(|&x| is_body(x, y)).collect();
+            if xs.len() < (self.fw as usize) / 6 {
+                continue;
+            }
+            // usa duas linhas abaixo (a primeira pode ter o brilho irregular) para achar a largura do corpo
+            let y2 = (y + 2).min(self.fh - 1);
+            let xs2: Vec<u32> = (0..self.fw).filter(|&x| is_body(x, y2)).collect();
+            let (a, b) = (*xs.first()?, *xs.last()?);
+            let (a2, b2) = (*xs2.first().unwrap_or(&a), *xs2.last().unwrap_or(&b));
+            // a garra costuma estar fora do corpo: usa o vão mais estreito entre as duas linhas
+            let (lo, hi) = if b - a <= b2 - a2 { (a, b) } else { (a2, b2) };
+            return Some((((lo + hi) / 2) as i32, y as i32));
+        }
+        None
+    }
+}
+
 /// Sprites geradas (gpt-image via Codex) embutidas no executável.
 const EMBEDDED_PNG: &[u8] = include_bytes!("../assets/pet.png");
 const EMBEDDED_JSON: &str = include_str!("../assets/pet.json");
@@ -370,4 +396,22 @@ fn procedural_sheet() -> (image::RgbaImage, HashMap<String, Anim>) {
 /// Exporta o sprite desenhado em código (referência para o gpt-image / Codex).
 pub fn export_procedural(path: &std::path::Path) -> image::ImageResult<()> {
     procedural_sheet().0.save(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn acha_o_topo_da_cabeca_em_todas_as_animacoes() {
+        let sheet = Sheet::load();
+        for anim in ["idle", "walk", "talk", "think", "wave", "held", "dizzy", "sleep"] {
+            for t in [0.0, 0.2, 0.4, 0.6] {
+                let (cx, top) = sheet.head_anchor(sheet.frame_origin(anim, t)).expect(anim);
+                let w = sheet.fw as i32;
+                assert!((w / 4..w * 3 / 4).contains(&cx), "{anim}: centro {cx} fora do corpo");
+                assert!(top > 0 && top < sheet.fh as i32 * 3 / 4, "{anim}: topo {top}");
+            }
+        }
+    }
 }

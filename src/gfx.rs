@@ -1,7 +1,40 @@
 //! Desenho em software compartilhado entre as plataformas: sprite e formato do balão.
 //! Cada plataforma só implementa `Surface` (um buffer BGRA pré-multiplicado) e desenha o texto.
 
+use crate::hats::{self, Hat};
 use crate::sprites::Sheet;
+
+/// Enfeites desenhados por cima do sprite.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Look {
+    pub hat: Hat,
+}
+
+/// Imagem RGBA comum (prévia na janela de personalização e testes).
+pub struct Raster {
+    pub w: i32,
+    pub h: i32,
+    pub rgba: Vec<u8>,
+}
+
+impl Raster {
+    pub fn new(w: i32, h: i32) -> Self {
+        Self { w, h, rgba: vec![0; (w * h * 4) as usize] }
+    }
+}
+
+impl Surface for Raster {
+    fn size(&self) -> (i32, i32) {
+        (self.w, self.h)
+    }
+
+    fn put(&mut self, x: i32, y: i32, rgba: [u8; 4]) {
+        if x >= 0 && y >= 0 && x < self.w && y < self.h && rgba[3] != 0 {
+            let i = ((y * self.w + x) * 4) as usize;
+            self.rgba[i..i + 4].copy_from_slice(&rgba);
+        }
+    }
+}
 
 pub trait Surface {
     fn size(&self) -> (i32, i32);
@@ -29,7 +62,14 @@ pub struct SpriteRect {
 }
 
 /// Desenha o frame ancorado embaixo e centralizado. `k`: px de tela por px do quadro.
-pub fn draw_sprite<S: Surface>(s: &mut S, sheet: &Sheet, frame: (u32, u32), flip: bool, k: f32) -> SpriteRect {
+pub fn draw_sprite<S: Surface>(
+    s: &mut S,
+    sheet: &Sheet,
+    frame: (u32, u32),
+    flip: bool,
+    k: f32,
+    look: &Look,
+) -> SpriteRect {
     let (win_w, win_h) = s.size();
     let (fw, fh) = (sheet.fw as i32, sheet.fh as i32);
     let sprite_w = (fw as f32 * k).round() as i32;
@@ -47,7 +87,38 @@ pub fn draw_sprite<S: Surface>(s: &mut S, sheet: &Sheet, frame: (u32, u32), flip
             s.fill_rect(sx0 + edge(x), sy0 + edge(y), sx0 + edge(x + 1), sy0 + edge(y + 1), p);
         }
     }
+    if look.hat != Hat::None {
+        draw_hat(s, sheet, frame, flip, k, look.hat, (sx0, sy0));
+    }
     SpriteRect { x0: sx0, y0: sy0, w: sprite_w, h: sprite_h }
+}
+
+/// Chapéu sentado no topo da cabeça do quadro atual. Cada pixel da arte vale `fw/32` px do quadro
+/// (2 px num quadro de 64), o mesmo "tamanho de pixel" do mascote.
+fn draw_hat<S: Surface>(s: &mut S, sheet: &Sheet, frame: (u32, u32), flip: bool, k: f32, hat: Hat, origin: (i32, i32)) {
+    let Some((cx, top)) = sheet.head_anchor(frame) else { return };
+    let art = hat.art();
+    let unit = (sheet.fw as f32 / 32.0).max(1.0);
+    let width = art.iter().map(|r| r.chars().count()).max().unwrap_or(0) as f32;
+    let cx = if flip { sheet.fw as i32 - 1 - cx } else { cx } as f32;
+    // base da arte um pouco para dentro da cabeça (o chapéu "abraça" o topo)
+    let base = top as f32 + unit;
+    let left = cx - width * unit / 2.0;
+    let y0 = base - art.len() as f32 * unit;
+    let to_px = |v: f32| (v * k).round() as i32;
+    for (ry, row) in art.iter().enumerate() {
+        for (rx, ch) in row.chars().enumerate() {
+            let Some(c) = hats::color(ch) else { continue };
+            let (fx0, fy0) = (left + rx as f32 * unit, y0 + ry as f32 * unit);
+            s.fill_rect(
+                origin.0 + to_px(fx0),
+                origin.1 + to_px(fy0),
+                origin.0 + to_px(fx0 + unit),
+                origin.1 + to_px(fy0 + unit),
+                c,
+            );
+        }
+    }
 }
 
 /// Onde o balão ficou (caixa e origem do texto), para a plataforma escrever o texto.
@@ -151,4 +222,37 @@ pub fn draw_bubble_shape<S: Surface>(
     }
 
     BubbleLayout { x0, y0, x1, y1: bottom, text_x: x0 + pad_x + icon_w, text_y: y0 + pad_y }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Gera uma folha com todos os chapéus em cada animação para conferir no olho:
+    /// `CLAUDEPET_DUMP=/tmp/chapeus.png cargo test --release gerar_previa -- --ignored`
+    #[test]
+    #[ignore]
+    fn gerar_previa_dos_chapeus() {
+        let Some(out) = std::env::var_os("CLAUDEPET_DUMP") else { return };
+        let sheet = Sheet::load();
+        const K: f32 = 2.0;
+        let (cw, ch) = ((sheet.fw as f32 * K) as i32 + 8, (sheet.fh as f32 * K) as i32 + 30);
+        let anims = ["idle", "walk", "wave", "held", "dizzy", "sleep"];
+        let mut sheet_img = Raster::new(cw * hats::ALL.len() as i32, ch * anims.len() as i32);
+        for (row, anim) in anims.iter().enumerate() {
+            for (col, hat) in hats::ALL.iter().enumerate() {
+                let mut cell = Raster::new(cw, ch);
+                let frame = sheet.frame_origin(anim, 0.3);
+                draw_sprite(&mut cell, &sheet, frame, col % 2 == 1, K, &Look { hat: *hat });
+                for y in 0..ch {
+                    for x in 0..cw {
+                        let i = ((y * cw + x) * 4) as usize;
+                        let p = [cell.rgba[i], cell.rgba[i + 1], cell.rgba[i + 2], cell.rgba[i + 3]];
+                        sheet_img.put(col as i32 * cw + x, row as i32 * ch + y, p);
+                    }
+                }
+            }
+        }
+        image::RgbaImage::from_raw(sheet_img.w as u32, sheet_img.h as u32, sheet_img.rgba).unwrap().save(out).unwrap();
+    }
 }
