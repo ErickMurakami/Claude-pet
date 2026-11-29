@@ -1,4 +1,5 @@
-//! Configuração em %APPDATA%\ClaudePet\config.toml (criada com padrões se não existir).
+//! Configuração em %APPDATA%\ClaudePet\config.toml (Windows) ou ~/.config/ClaudePet/config.toml (Linux),
+//! criada com padrões se não existir.
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -16,7 +17,7 @@ pub struct Config {
     pub scale: f32,
     /// Se o chat já abre com "Enviar print da tela" marcado.
     pub capture_default: bool,
-    /// Caminho opcional do claude.exe (senão: PATH, depois %USERPROFILE%\.local\bin).
+    /// Caminho opcional do claude (senão: PATH, depois ~/.local/bin).
     pub claude_path: Option<String>,
 }
 
@@ -33,15 +34,30 @@ impl Default for Config {
     }
 }
 
+/// Windows: %APPDATA%\ClaudePet — Linux: $XDG_CONFIG_HOME/ClaudePet (padrão ~/.config/ClaudePet).
 pub fn app_dir() -> PathBuf {
-    let base = std::env::var("APPDATA").unwrap_or_else(|_| ".".into());
-    PathBuf::from(base).join("ClaudePet")
+    #[cfg(windows)]
+    let base = PathBuf::from(std::env::var("APPDATA").unwrap_or_else(|_| ".".into()));
+    #[cfg(not(windows))]
+    let base = xdg_dir("XDG_CONFIG_HOME", ".config");
+    base.join("ClaudePet")
+}
+
+#[cfg(not(windows))]
+fn xdg_dir(var: &str, fallback_in_home: &str) -> PathBuf {
+    match std::env::var_os(var).filter(|v| !v.is_empty()) {
+        Some(v) => PathBuf::from(v),
+        None => std::env::var_os("HOME").map_or_else(|| PathBuf::from("."), PathBuf::from).join(fallback_in_home),
+    }
 }
 
 /// Pasta de trabalho isolada onde o claude.exe roda (sem CLAUDE.md de projeto) e onde ficam os prints.
 pub fn work_dir() -> PathBuf {
-    let base = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".into());
-    PathBuf::from(base).join("ClaudePet").join("work")
+    #[cfg(windows)]
+    let base = PathBuf::from(std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".into()));
+    #[cfg(not(windows))]
+    let base = xdg_dir("XDG_DATA_HOME", ".local/share");
+    base.join("ClaudePet").join("work")
 }
 
 pub fn config_path() -> PathBuf {
@@ -62,7 +78,7 @@ impl Config {
                 if let Ok(text) = toml::to_string_pretty(&cfg) {
                     let header = "# ClaudePet — edite e use \"Recarregar config\" no ícone da bandeja.\n\
                                   # model: haiku | sonnet | opus (usa sua assinatura via claude.exe)\n\
-                                  # claude_path = \"C:\\\\caminho\\\\claude.exe\"  (opcional)\n\n";
+                                  # claude_path = \"C:\\\\caminho\\\\claude.exe\"  (opcional; no Linux: /caminho/para/claude)\n\n";
                     let _ = std::fs::write(&path, format!("{header}{text}"));
                 }
                 cfg

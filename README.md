@@ -1,6 +1,6 @@
 # ClaudePet
 
-O caranguejinho do Claude andando em cima da barra de tarefas do Windows. De vez em quando ele mostra
+O caranguejinho do Claude andando em cima da barra de tarefas do **Windows** ou **Linux** (X11/XWayland). De vez em quando ele mostra
 **"Clique em mim para uma dica!"**. Clicando nele, abre um chat onde você pergunta algo sobre a tela.
 
 As respostas vêm da **sua conta Claude (assinatura)** através do Claude Code CLI (`claude -p`), que já está
@@ -17,7 +17,9 @@ filho. O uso conta no limite normal da sua assinatura.
 | Chacoalhar (arrastar de um lado para o outro rápido) | Fica **zonzo**: olhos em espiral e estrelinhas girando |
 | Botão direito | Menu: Abrir chat · Dormir/Acordar · Fechar ClaudePet |
 | Clique enquanto dorme | Ele acorda |
-| Ícone na bandeja | Abrir chat · Pausar · Abrir config · Recarregar config · Sair |
+| Ícone na bandeja (Windows) | Abrir chat · Pausar · Abrir config · Recarregar config · Sair |
+
+No Linux não há ícone na bandeja: o menu do botão direito no pet já traz as mesmas ações (e Pausar/Retomar, Abrir e Recarregar config).
 
 A janela do pet é uma janela nativa com transparência por pixel: só o mascote aparece, sem nenhum
 retângulo, e o mouse atravessa tudo em volta dele. O pet e o chat não aparecem nos prints.
@@ -31,23 +33,35 @@ retângulo, e o mouse atravessa tudo em volta dele. O pet e o chat não aparecem
 As sprites já vêm embutidas no `.exe`. Para trocar, coloque `assets/pet.png` e `assets/pet.json` ao lado dele.
 
 ## Requisitos (para compilar)
-- Windows 10 2004+ / 11
-- Rust (o projeto fixa a toolchain `1.100.0-x86_64-pc-windows-gnullvm` em `rust-toolchain.toml`)
+- Rust 1.100+ (`rustup default stable`; no Windows o projeto foi feito com o host `stable-x86_64-pc-windows-gnullvm`)
 - Claude Code instalado e logado com a conta claude.ai (`claude auth status` deve mostrar `"authMethod": "claude.ai"`)
+- **Windows**: 10 2004+ / 11
+- **Linux**: sessão X11 ou Wayland com XWayland (`DISPLAY` definido) e um compositor (GNOME, KDE, etc.). Não precisa de pacotes `-dev`.
+
+### Linux: detalhes
+- O pet é uma janela X11 ARGB sem moldura, por cima das outras e sem pegar o foco; o mouse atravessa a parte transparente.
+  O chão é a base da área de trabalho (`_NET_WORKAREA`), então ele anda em cima de um dock/painel inferior, se houver.
+- **Captura de tela** (para o chat enviar o print): em X11 lê direto da tela; no Wayland usa o portal do desktop e,
+  se não der, tenta `grim`, `gnome-screenshot`, `spectacle`, `scrot` ou `import`. No **GNOME/Wayland** instale o
+  `gnome-screenshot` (`sudo dnf install gnome-screenshot` / `sudo apt install gnome-screenshot`), porque o GNOME bloqueia
+  capturas de apps desconhecidos. O pet e o chat são escondidos por ~0,3 s durante o print (o Linux não tem
+  "excluir da captura" como o Windows).
+- Escala de tela: lê `Xft.dpi` (padrão 96).
+- Configuração em `~/.config/ClaudePet/config.toml`; prints em `~/.local/share/ClaudePet/work/shots`.
 
 ## Rodar
 ```powershell
 cargo run --release
 ```
 
-## Configuração (`%APPDATA%\ClaudePet\config.toml`)
+## Configuração (`%APPDATA%\ClaudePet\config.toml` no Windows, `~/.config/ClaudePet/config.toml` no Linux)
 ```toml
 model = "haiku"            # haiku | sonnet | opus
 tip_interval_min = [3, 8]  # minutos entre os balões de dica
 walk_speed = 40            # px/s
 scale = 3                  # tamanho na tela (32 px lógicos * scale)
 capture_default = true     # chat abre com "Enviar print da tela" marcado
-# claude_path = "C:\\...\\claude.exe"
+# claude_path = "C:\\...\\claude.exe"   # Linux: "/caminho/para/claude"
 ```
 
 ## Sprites (gpt-image via Codex)
@@ -66,6 +80,7 @@ Animações (uma por linha): `walk`, `idle`, `talk`, `think`, `wave`, `held`, `d
 Sem `assets/pet.png`, o app usa o caranguejinho desenhado em código.
 
 ## Depuração
-- `cargo run -- --selftest "pergunta"`: tira um print, chama o claude.exe e mostra a resposta, sem interface.
+- `cargo run -- --selftest "pergunta"`: tira um print, chama o Claude Code e mostra a resposta, sem interface.
 - `cargo run -- --export-sprite arquivo.png`: exporta o sprite desenhado em código.
-- `CLAUDEPET_SHOW_IN_CAPTURE=1`: deixa o pet aparecer em prints.
+- `cargo run -- --screenshot captura.png`: testa só a captura de tela.
+- `CLAUDEPET_SHOW_IN_CAPTURE=1`: deixa o pet aparecer em prints (Windows).

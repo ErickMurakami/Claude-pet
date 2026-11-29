@@ -1,8 +1,7 @@
 //! Ícone na bandeja do sistema: Abrir chat / Pausar / Config / Sair.
+//! Só no Windows; no Linux (sem bandeja confiável no GNOME) as mesmas ações ficam no menu do botão direito.
 
-use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
-use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
-
+#[cfg_attr(not(windows), allow(dead_code))]
 pub enum Action {
     OpenChat,
     TogglePause,
@@ -11,7 +10,16 @@ pub enum Action {
     Quit,
 }
 
-pub struct Tray {
+#[cfg(windows)]
+pub use real::Tray;
+
+#[cfg(windows)]
+mod real {
+    use super::Action;
+    use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+    use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+
+    pub struct Tray {
     _icon: TrayIcon,
     pause_item: MenuItem,
 }
@@ -73,5 +81,22 @@ impl Tray {
             }
         }
         out
+    }
+}
+}
+
+#[cfg(not(windows))]
+pub struct Tray;
+
+#[cfg(not(windows))]
+impl Tray {
+    pub fn new() -> Option<Self> {
+        None
+    }
+
+    pub fn set_paused(&self, _paused: bool) {}
+
+    pub fn poll(&self) -> Vec<Action> {
+        Vec::new()
     }
 }

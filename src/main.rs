@@ -1,13 +1,19 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(all(not(debug_assertions), windows), windows_subsystem = "windows")]
 
 mod capture;
 mod chat;
 mod claude;
 mod config;
+mod events;
+mod gfx;
 mod pet;
+#[cfg_attr(windows, path = "petwin.rs")]
+#[cfg_attr(not(windows), path = "petwin_x11.rs")]
 mod petwin;
 mod sprites;
 mod tray;
+#[cfg_attr(windows, path = "win.rs")]
+#[cfg_attr(not(windows), path = "linux.rs")]
 mod win;
 
 use chat::{ChatState, Pending, Role};
@@ -50,7 +56,11 @@ struct PetApp {
     work_left: f32,
     work_right: f32,
     chat: ChatState,
-    chat_hwnd: Option<windows::Win32::Foundation::HWND>,
+    /// A janela do chat já foi excluída das capturas (Windows).
+    chat_excluded: bool,
+    /// Posição (px físicos do cursor) do menu de contexto aberto (Linux).
+    menu_pos: Option<Pos2>,
+    menu_focused: bool,
     /// Posição (px lógicos) em que o chat abre.
     chat_pos: Pos2,
     icon: Arc<egui::IconData>,
@@ -72,7 +82,7 @@ impl PetApp {
         std::thread::spawn(move || {
             let claude_path = claude::find_claude(configured.as_deref());
             let warning = match &claude_path {
-                None => Some("Não encontrei o claude.exe. Instale o Claude Code ou defina claude_path no config.toml.".into()),
+                None => Some("Não encontrei o Claude Code (claude). Instale o Claude Code ou defina claude_path no config.toml.".into()),
                 Some(p) => {
                     let wd = config::work_dir();
                     let _ = std::fs::create_dir_all(&wd);
@@ -98,7 +108,9 @@ impl PetApp {
             work_left: work.left as f32,
             work_right: work.right as f32,
             chat: ChatState::default(),
-            chat_hwnd: None,
+            chat_excluded: false,
+            menu_pos: None,
+            menu_focused: false,
             chat_pos: pos2(100.0, 100.0),
             icon,
             claude_path: None,
@@ -160,7 +172,7 @@ impl PetApp {
 
     fn hide_chat(&mut self) {
         self.chat.open = false;
-        self.chat_hwnd = None;
+        self.chat_excluded = false;
     }
 
     fn quit(&mut self) -> ! {
@@ -170,8 +182,13 @@ impl PetApp {
     }
 
     fn recapture(&mut self, ctx: &egui::Context) {
-        let y = (self.floor - 4.0) as i32;
-        match capture::take(self.pet.x as i32, y, &config::work_dir()) {
+        let (x, y) = (self.pet.x as i32, (self.floor - 4.0) as i32);
+        // No Linux não há como excluir as janelas do print: o app as esconde enquanto captura.
+        let chat_title = self.chat.open.then_some(CHAT_TITLE);
+        let shot = win::hidden_for_capture(self.petwin.as_mut(), chat_title, || {
+            capture::take(x, y, &config::work_dir())
+        });
+        match shot {
             Ok(shot) => {
                 let tex = ctx.load_texture("shot", shot.thumb, egui::TextureOptions::LINEAR);
                 self.chat.shot = Some((shot.path, tex));
@@ -190,7 +207,7 @@ impl PetApp {
                 Role::System,
                 self.auth_warning
                     .clone()
-                    .unwrap_or_else(|| "Ainda procurando o claude.exe… tente de novo em instantes.".into()),
+                    .unwrap_or_else(|| "Ainda procurando o Claude Code… tente de novo em instantes.".into()),
             );
             return;
         };
@@ -267,33 +284,36 @@ impl PetApp {
     fn handle_tray(&mut self, ctx: &egui::Context) {
         let Some(tray) = &self.tray else { return };
         for action in tray.poll() {
-            match action {
-                tray::Action::OpenChat => self.open_chat(ctx),
-                tray::Action::TogglePause => {
-                    self.pet.paused = !self.pet.paused;
-                    if self.pet.paused {
-                        self.pet.bubble = None;
-                    }
-                    if let Some(t) = &self.tray {
-                        t.set_paused(self.pet.paused);
-                    }
+            self.do_action(ctx, action);
+        }
+    }
+
+    /// Ações do ícone da bandeja (Windows) ou do menu de contexto (Linux).
+    fn do_action(&mut self, ctx: &egui::Context, action: tray::Action) {
+        match action {
+            tray::Action::OpenChat => self.open_chat(ctx),
+            tray::Action::TogglePause => {
+                self.pet.paused = !self.pet.paused;
+                if self.pet.paused {
+                    self.pet.bubble = None;
                 }
-                tray::Action::OpenConfig => {
-                    let _ = Config::load(); // garante que o arquivo existe
-                    let _ = std::process::Command::new("notepad.exe")
-                        .arg(config::config_path())
-                        .spawn();
+                if let Some(t) = &self.tray {
+                    t.set_paused(self.pet.paused);
                 }
-                tray::Action::ReloadConfig => {
-                    self.cfg = Config::load();
-                    self.startup_rx = None;
-                    if let Some(p) = claude::find_claude(self.cfg.claude_path.as_deref()) {
-                        self.claude_path = Some(p);
-                    }
-                    self.pet.next_tip_at = self.now() + self.cfg.tip_interval_secs();
-                }
-                tray::Action::Quit => self.quit(),
             }
+            tray::Action::OpenConfig => {
+                let _ = Config::load(); // garante que o arquivo existe
+                win::open_path(&config::config_path());
+            }
+            tray::Action::ReloadConfig => {
+                self.cfg = Config::load();
+                self.startup_rx = None;
+                if let Some(p) = claude::find_claude(self.cfg.claude_path.as_deref()) {
+                    self.claude_path = Some(p);
+                }
+                self.pet.next_tip_at = self.now() + self.cfg.tip_interval_secs();
+            }
+            tray::Action::Quit => self.quit(),
         }
     }
 
@@ -314,6 +334,12 @@ impl PetApp {
                         self.pet.next_tip_at = now + self.cfg.tip_interval_secs();
                         self.open_chat(ctx);
                     }
+                }
+                Event::ContextMenu => {
+                    let (cx, cy) = win::cursor_pos();
+                    self.menu_pos = Some(pos2(cx as f32, cy as f32));
+                    self.menu_focused = false;
+                    ctx.request_repaint();
                 }
                 Event::Menu(MenuCmd::OpenChat) => {
                     if self.pet.sleeping {
@@ -402,6 +428,7 @@ impl eframe::App for PetApp {
         if ui.input(|i| i.viewport().close_requested()) {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose); // Alt+F4 na âncora não fecha o app
         }
+        self.context_menu(&ctx);
         if !self.chat.open {
             return;
         }
@@ -419,11 +446,8 @@ impl eframe::App for PetApp {
         let actions = ctx.show_viewport_immediate(chat_id(), builder, |ui, _class| {
             chat::ui(chat_state, ui, &model, warning.as_deref())
         });
-        if self.chat_hwnd.is_none() {
-            if let Some(h) = win::find_window(CHAT_TITLE) {
-                win::exclude_from_capture(h);
-                self.chat_hwnd = Some(h);
-            }
+        if !self.chat_excluded {
+            self.chat_excluded = win::exclude_window_by_title(CHAT_TITLE);
         }
         for a in actions {
             match a {
@@ -442,31 +466,140 @@ impl eframe::App for PetApp {
     }
 }
 
-/// Fontes do Windows como fallback para emojis/símbolos (a fonte padrão do egui não tem 💡 etc.).
+impl PetApp {
+    /// Menu do botão direito (Linux): uma janelinha egui sem moldura que fecha ao perder o foco.
+    fn context_menu(&mut self, ctx: &egui::Context) {
+        let Some(cursor) = self.menu_pos else { return };
+        let dpi = self.dpi();
+        let (w, h) = (210.0, 7.0 * 30.0 + 14.0);
+        let pos = pos2(
+            (cursor.x / dpi - w / 2.0).clamp(self.work_left / dpi, (self.work_right / dpi - w).max(0.0)),
+            (cursor.y / dpi - h - 8.0).max(0.0),
+        );
+        let builder = egui::ViewportBuilder::default()
+            .with_title("ClaudePet Menu")
+            .with_inner_size([w, h])
+            .with_position(pos)
+            .with_decorations(false)
+            .with_always_on_top()
+            .with_taskbar(false)
+            .with_resizable(false);
+        let sleeping = self.pet.sleeping;
+        let paused = self.pet.paused;
+        let mut choice: Option<MenuChoice> = None;
+        let mut close = false;
+        let mut focused_now = false;
+        ctx.show_viewport_immediate(menu_id(), builder, |ui, _class| {
+            let (has_focus, esc) = ui.input(|i| (i.viewport().focused.unwrap_or(false), i.key_pressed(egui::Key::Escape)));
+            focused_now = has_focus;
+            close = esc || ui.input(|i| i.viewport().close_requested());
+            egui::CentralPanel::default().show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                let mut item = |ui: &mut egui::Ui, text: &str, c: MenuChoice| {
+                    let btn = egui::Button::new(text).frame(false).min_size(egui::vec2(ui.available_width(), 26.0));
+                    if ui.add(btn).clicked() {
+                        choice = Some(c);
+                    }
+                };
+                item(ui, "💬  Abrir chat", MenuChoice::Menu(MenuCmd::OpenChat));
+                if sleeping {
+                    item(ui, "☀  Acordar", MenuChoice::Menu(MenuCmd::Wake));
+                } else {
+                    item(ui, "💤  Dormir", MenuChoice::Menu(MenuCmd::Sleep));
+                }
+                item(ui, if paused { "▶  Retomar" } else { "⏸  Pausar" }, MenuChoice::Action(tray::Action::TogglePause));
+                item(ui, "⚙  Abrir config", MenuChoice::Action(tray::Action::OpenConfig));
+                item(ui, "↻  Recarregar config", MenuChoice::Action(tray::Action::ReloadConfig));
+                ui.separator();
+                item(ui, "✖  Fechar ClaudePet", MenuChoice::Menu(MenuCmd::Quit));
+            });
+        });
+        if focused_now {
+            self.menu_focused = true;
+        }
+        if close || (self.menu_focused && !focused_now) || choice.is_some() {
+            self.menu_pos = None;
+        }
+        let now = self.now();
+        match choice {
+            Some(MenuChoice::Menu(MenuCmd::OpenChat)) => {
+                if self.pet.sleeping {
+                    self.pet.wake(now);
+                }
+                self.open_chat(ctx);
+            }
+            Some(MenuChoice::Menu(MenuCmd::Sleep)) => self.pet.sleep(),
+            Some(MenuChoice::Menu(MenuCmd::Wake)) => self.pet.wake(now),
+            Some(MenuChoice::Menu(MenuCmd::Quit)) => self.quit(),
+            Some(MenuChoice::Action(a)) => self.do_action(ctx, a),
+            None => {}
+        }
+    }
+}
+
+enum MenuChoice {
+    Menu(MenuCmd),
+    Action(tray::Action),
+}
+
+fn menu_id() -> egui::ViewportId {
+    egui::ViewportId::from_hash_of("claudepet-menu")
+}
+
+/// Fontes do sistema como fallback para emojis/símbolos (a fonte padrão do egui não tem 💡 etc.).
 fn chat_id() -> egui::ViewportId {
     egui::ViewportId::from_hash_of("claudepet-chat")
 }
 
 fn install_fallback_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
-    let windir = std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".into());
-    for (name, file) in [("segoe_symbol", "seguisym.ttf"), ("segoe_emoji", "seguiemj.ttf")] {
-        if let Ok(bytes) = std::fs::read(PathBuf::from(&windir).join("Fonts").join(file)) {
-            fonts
-                .font_data
-                .insert(name.into(), Arc::new(egui::FontData::from_owned(bytes)));
-            for fam in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
-                fonts.families.entry(fam).or_default().push(name.into());
-            }
+    for (name, bytes) in system_symbol_fonts() {
+        fonts.font_data.insert(name.clone(), Arc::new(egui::FontData::from_owned(bytes)));
+        for fam in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+            fonts.families.entry(fam).or_default().push(name.clone());
         }
     }
     ctx.set_fonts(fonts);
 }
 
+#[cfg(windows)]
+fn system_symbol_fonts() -> Vec<(String, Vec<u8>)> {
+    let windir = std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".into());
+    [("segoe_symbol", "seguisym.ttf"), ("segoe_emoji", "seguiemj.ttf")]
+        .into_iter()
+        .filter_map(|(name, file)| {
+            let bytes = std::fs::read(PathBuf::from(&windir).join("Fonts").join(file)).ok()?;
+            Some((name.to_string(), bytes))
+        })
+        .collect()
+}
+
+/// Linux: pergunta ao fontconfig por fontes de símbolos/emoji monocromáticas (o egui não desenha emoji coloridos).
+#[cfg(not(windows))]
+fn system_symbol_fonts() -> Vec<(String, Vec<u8>)> {
+    ["DejaVu Sans", "Noto Sans Symbols2", "Noto Sans Symbols", "Noto Emoji"]
+        .into_iter()
+        .filter_map(|family| {
+            let out = std::process::Command::new("fc-match")
+                .args(["-f", "%{family}|%{file}", family])
+                .stderr(std::process::Stdio::null())
+                .output()
+                .ok()?;
+            let text = String::from_utf8_lossy(&out.stdout).into_owned();
+            let (fam, file) = text.split_once('|')?;
+            if !fam.to_lowercase().contains(&family.to_lowercase()) {
+                return None; // o fontconfig devolveu outra fonte no lugar
+            }
+            let bytes = std::fs::read(file.trim()).ok()?;
+            Some((format!("sys_{}", family.replace(' ', "_")), bytes))
+        })
+        .collect()
+}
+
 fn selftest(question: Option<String>) {
     let cfg = Config::load();
     let Some(claude_path) = claude::find_claude(cfg.claude_path.as_deref()) else {
-        println!("claude.exe não encontrado");
+        println!("Claude Code (claude) não encontrado");
         return;
     };
     let wd = config::work_dir();
@@ -498,6 +631,33 @@ fn selftest(question: Option<String>) {
     }
 }
 
+/// Instância única: no Windows pela classe da janela do pet; no Linux por um arquivo com lock exclusivo.
+#[cfg(windows)]
+fn already_running() -> bool {
+    unsafe {
+        windows::Win32::UI::WindowsAndMessaging::FindWindowW(petwin::CLASS_NAME, windows::core::PCWSTR::null())
+    }
+    .is_ok_and(|h| !h.is_invalid())
+}
+
+#[cfg(not(windows))]
+fn already_running() -> bool {
+    let _ = std::fs::create_dir_all(config::app_dir());
+    let Ok(file) = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(config::app_dir().join("instance.lock"))
+    else {
+        return false;
+    };
+    if file.try_lock().is_err() {
+        return true;
+    }
+    std::mem::forget(file); // o lock vale até o processo terminar
+    false
+}
+
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().collect();
     // `claude_pet --export-sprite caminho.png` exporta o sprite desenhado em código.
@@ -508,17 +668,22 @@ fn main() -> eframe::Result {
         }
         return Ok(());
     }
+    // `claude_pet --screenshot saida.png`: só testa a captura de tela (debug).
+    if let Some(i) = args.iter().position(|a| a == "--screenshot") {
+        let out = args.get(i + 1).map(String::as_str).unwrap_or("captura.png");
+        match win::capture_monitor(0, 0).map(|img| img.save(out)) {
+            Ok(Ok(())) => println!("salvo em {out}"),
+            Ok(Err(e)) => eprintln!("erro ao salvar: {e}"),
+            Err(e) => eprintln!("captura falhou: {e}"),
+        }
+        return Ok(());
+    }
     // `claude_pet --selftest [pergunta]`: print da tela + claude.exe, sem UI (debug).
     if let Some(i) = args.iter().position(|a| a == "--selftest") {
         selftest(args.get(i + 1).cloned());
         return Ok(());
     }
-    // Instância única.
-    if unsafe {
-        windows::Win32::UI::WindowsAndMessaging::FindWindowW(petwin::CLASS_NAME, windows::core::PCWSTR::null())
-    }
-    .is_ok_and(|h| !h.is_invalid())
-    {
+    if already_running() {
         return Ok(());
     }
 
