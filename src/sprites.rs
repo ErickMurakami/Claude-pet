@@ -75,6 +75,18 @@ impl Sheet {
 }
 
 impl Sheet {
+    /// (x do centro do corpo, y do chão) no quadro, medidos no primeiro quadro de "idle".
+    /// A cadeira de praia é desenhada em relação a eles.
+    pub fn chair_anchor(&self) -> (i32, i32) {
+        let frame = self.frame_origin("idle", 0.0);
+        let cx = self.head_anchor(frame).map_or(self.fw as i32 / 2, |(cx, _)| cx);
+        let ground = (0..self.fh)
+            .rev()
+            .find(|&y| (0..self.fw).any(|x| self.img.get_pixel(frame.0 + x, frame.1 + y).0[3] > 200))
+            .map_or(self.fh as i32 - 1, |y| y as i32 + 1);
+        (cx, ground)
+    }
+
     /// Topo da cabeça no quadro: (x do centro, y da primeira linha do corpo), em px do quadro, sem espelhar.
     /// Ignora estrelinhas, "Z", pontinhos e a garra levantada olhando só para o laranja do corpo.
     pub fn head_anchor(&self, frame: (u32, u32)) -> Option<(i32, i32)> {

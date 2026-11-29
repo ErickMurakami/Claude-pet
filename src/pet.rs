@@ -8,6 +8,13 @@ const CEILING_BOUNCE: f32 = 0.55;
 const FLOOR_BOUNCE: f32 = 0.55;
 /// Atrito horizontal ao quicar/deslizar no chão (por segundo).
 const FLOOR_FRICTION: f32 = 7.0;
+/// Cadeira de praia: tempo para abrir/fechar (s) e quanto tempo ele fica sentado (s, mín..máx).
+const CHAIR_OPEN_SECS: f64 = 0.9;
+const CHAIR_CLOSE_SECS: f64 = 0.7;
+const CHAIR_SIT_SECS: (f64, f64) = (12.0, 30.0);
+/// Chance de, ao terminar uma parada, abrir a cadeira em vez de voltar a andar.
+const CHAIR_CHANCE: f32 = 0.15;
+
 /// Janela (s) das amostras do arrasto usadas para medir a velocidade do arremesso.
 const THROW_WINDOW: f64 = 0.12;
 
@@ -17,6 +24,15 @@ pub enum State {
     Idle,
     Wave,
     Talk,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Chair {
+    /// Sem cadeira.
+    None,
+    Opening,
+    Sitting,
+    Closing,
 }
 
 pub struct Bubble {
@@ -31,6 +47,11 @@ pub struct Pet {
     pub x: f32,
     /// Altura acima do chão (px físicos), > 0 quando segurado/caindo.
     pub lift: f32,
+    pub chair: Chair,
+    chair_since: f64,
+    chair_until: f64,
+    /// Probabilidade de abrir a cadeira quando uma parada termina (testes forçam 1.0).
+    pub chair_chance: f32,
     /// Velocidade vertical (px/s), positiva = caindo.
     vy: f32,
     /// Velocidade horizontal (px/s) depois de ser arremessado.
@@ -64,6 +85,10 @@ impl Pet {
             lift: 0.0,
             vy: 0.0,
             vx: 0.0,
+            chair: Chair::None,
+            chair_since: 0.0,
+            chair_until: 0.0,
+            chair_chance: CHAIR_CHANCE,
             drag_samples: VecDeque::new(),
             dir: -1.0,
             state: State::Idle,
@@ -132,6 +157,7 @@ impl Pet {
     pub fn start_drag(&mut self, now: f64) {
         self.dragging = true;
         self.sleeping = false;
+        self.chair = Chair::None; // pegou no colo: a cadeira some
         self.vx = 0.0;
         self.vy = 0.0;
         self.drag_samples.clear();
@@ -235,6 +261,10 @@ impl Pet {
             self.fly(dt, now, (min_x, max_x), gravity, max_lift);
             return;
         }
+        if self.chair != Chair::None {
+            self.update_chair(now, chat_open);
+            return;
+        }
         if self.thinking || self.paused || self.sleeping || self.is_dizzy(now) {
             if self.state == State::Walk {
                 self.set_state(State::Idle, now, 1.0);
@@ -258,6 +288,10 @@ impl Pet {
             }
             State::Idle | State::Wave | State::Talk => {
                 if now > self.state_until && self.bubble.is_none() {
+                    if !chat_open && fastrand::f32() < self.chair_chance {
+                        self.start_chair(now);
+                        return;
+                    }
                     if fastrand::f32() < 0.35 {
                         self.dir = -self.dir;
                     }
@@ -270,6 +304,64 @@ impl Pet {
 }
 
 impl Pet {
+    #[cfg(test)]
+    pub fn chair_active(&self) -> bool {
+        self.chair != Chair::None
+    }
+
+    /// Quanto a cadeira está aberta (0 = sem cadeira, 1 = aberta e sentado).
+    pub fn chair_openness(&self, now: f64) -> f32 {
+        let t = |secs: f64| ((now - self.chair_since) / secs).clamp(0.0, 1.0) as f32;
+        match self.chair {
+            Chair::None => 0.0,
+            Chair::Opening => t(CHAIR_OPEN_SECS).max(0.001),
+            Chair::Sitting => 1.0,
+            Chair::Closing => (1.0 - t(CHAIR_CLOSE_SECS)).max(0.001),
+        }
+    }
+
+    fn start_chair(&mut self, now: f64) {
+        self.chair = Chair::Opening;
+        self.chair_since = now;
+        self.set_state(State::Idle, now, 1e9);
+    }
+
+    fn begin_closing(&mut self, now: f64) {
+        if matches!(self.chair, Chair::Opening | Chair::Sitting) {
+            // fechando no meio da abertura: começa já do ponto em que a cadeira está
+            let open = self.chair_openness(now) as f64;
+            self.chair = Chair::Closing;
+            self.chair_since = now - (1.0 - open) * CHAIR_CLOSE_SECS;
+        }
+    }
+
+    fn update_chair(&mut self, now: f64, chat_open: bool) {
+        // volta a ficar com a pose parada depois de acenar/falar
+        if self.state != State::Idle && now > self.state_until && self.bubble.is_none() {
+            self.set_state(State::Idle, now, 1e9);
+        }
+        // pensando, zonzo ou conversando: levanta
+        if self.thinking || self.is_dizzy(now) || chat_open {
+            self.begin_closing(now);
+        }
+        match self.chair {
+            Chair::Opening if now - self.chair_since >= CHAIR_OPEN_SECS => {
+                self.chair = Chair::Sitting;
+                self.chair_since = now;
+                let (lo, hi) = CHAIR_SIT_SECS;
+                self.chair_until = now + lo + fastrand::f64() * (hi - lo);
+            }
+            // dormindo ou pausado: continua sentado até acordar/retomar
+            Chair::Sitting if self.sleeping || self.paused => self.chair_until = self.chair_until.max(now + 1.0),
+            Chair::Sitting if now >= self.chair_until => self.begin_closing(now),
+            Chair::Closing if now - self.chair_since >= CHAIR_CLOSE_SECS => {
+                self.chair = Chair::None;
+                self.set_state(State::Idle, now, 1.5 + fastrand::f64() * 2.0);
+            }
+            _ => {}
+        }
+    }
+
     /// Voo, quicadas e deslize depois de soltar/arremessar: gravidade, paredes (cantos da tela), teto e chão.
     fn fly(&mut self, dt: f32, now: f64, (min_x, max_x): (f32, f32), gravity: f32, max_lift: f32) {
         let max_x = max_x.max(min_x);
@@ -382,6 +474,84 @@ mod tests {
         p.wake(5.0);
         assert!(!p.sleeping);
         assert_eq!(p.anim(5.1), "wave");
+    }
+
+    fn step(p: &mut Pet, t: &mut f64, secs: f64, chat_open: bool) {
+        let end = *t + secs;
+        while *t < end {
+            *t += 1.0 / 60.0;
+            p.update(1.0 / 60.0, *t, BOUNDS, 40.0, G, 800.0, chat_open, || 999.0);
+        }
+    }
+
+    #[test]
+    fn abre_a_cadeira_senta_e_levanta() {
+        let mut p = Pet::new(500.0, 0.0, 999.0);
+        p.chair_chance = 1.0;
+        let mut t = 2.0; // passa o tempo da primeira parada
+        step(&mut p, &mut t, 0.1, false);
+        assert_eq!(p.chair, Chair::Opening);
+        assert!(p.chair_openness(t) < 0.5);
+        step(&mut p, &mut t, 1.2, false);
+        assert_eq!(p.chair, Chair::Sitting);
+        assert_eq!(p.chair_openness(t), 1.0);
+        assert_eq!(p.anim(t), "idle");
+        let x = p.x;
+        step(&mut p, &mut t, 5.0, false);
+        assert_eq!(p.x, x, "sentado não anda");
+        step(&mut p, &mut t, 40.0, false);
+        // levantou (e, com chance 1.0, pode já ter sentado de novo): passou por Closing e voltou ao None
+        p.chair_chance = 0.0;
+        step(&mut p, &mut t, 40.0, false);
+        assert_eq!(p.chair, Chair::None);
+        assert_eq!(p.chair_openness(t), 0.0);
+    }
+
+    #[test]
+    fn nao_abre_a_cadeira_com_o_chat_aberto() {
+        let mut p = Pet::new(500.0, 0.0, 999.0);
+        p.chair_chance = 1.0;
+        let mut t = 2.0;
+        step(&mut p, &mut t, 30.0, true);
+        assert_eq!(p.chair, Chair::None);
+    }
+
+    #[test]
+    fn abrir_o_chat_levanta_da_cadeira() {
+        let mut p = Pet::new(500.0, 0.0, 999.0);
+        p.chair_chance = 1.0;
+        let mut t = 2.0;
+        step(&mut p, &mut t, 3.0, false);
+        assert_eq!(p.chair, Chair::Sitting);
+        p.chair_chance = 0.0;
+        step(&mut p, &mut t, 1.0, true);
+        assert!(matches!(p.chair, Chair::Closing | Chair::None));
+        step(&mut p, &mut t, 1.0, true);
+        assert_eq!(p.chair, Chair::None);
+    }
+
+    #[test]
+    fn pegar_no_colo_desfaz_a_cadeira() {
+        let mut p = Pet::new(500.0, 0.0, 999.0);
+        p.chair_chance = 1.0;
+        let mut t = 2.0;
+        step(&mut p, &mut t, 3.0, false);
+        assert!(p.chair_active());
+        p.start_drag(t);
+        assert!(!p.chair_active());
+    }
+
+    #[test]
+    fn dormindo_continua_na_cadeira() {
+        let mut p = Pet::new(500.0, 0.0, 999.0);
+        p.chair_chance = 1.0;
+        let mut t = 2.0;
+        step(&mut p, &mut t, 3.0, false);
+        p.chair_chance = 0.0;
+        p.sleep();
+        step(&mut p, &mut t, 120.0, false);
+        assert_eq!(p.chair, Chair::Sitting);
+        assert_eq!(p.anim(t), "sleep");
     }
 
     const G: f32 = 2600.0;

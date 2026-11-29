@@ -14,6 +14,7 @@ filho. O uso conta no limite normal da sua assinatura.
 |---|---|
 | Clique no pet ou no balão | Abre o chat (já com o print da tela, que você pode desmarcar) |
 | Arrastar | Ele fica pendurado, com as perninhas balançando, e cai de volta na barra quando você solta |
+| Parado, sem fazer nada | De vez em quando ele **abre uma cadeira de praia** listrada e senta nela por 12–30 s; levanta e fecha a cadeira sozinho. Pegar, chacoalhar, abrir o chat ou mandar uma pergunta também o fazem levantar |
 | Arremessar (arrastar e soltar em movimento) | Ele sai voando com a velocidade do seu gesto e **quica** nas laterais (os cantos da tela), no teto e no chão, até parar |
 | Chacoalhar (arrastar de um lado para o outro rápido) | Fica **zonzo**: olhos em espiral e estrelinhas girando |
 | Botão direito | Menu: Abrir chat · Personalizar · Dormir/Acordar · Fechar ClaudePet |

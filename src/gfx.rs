@@ -8,6 +8,8 @@ use crate::sprites::Sheet;
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Look {
     pub hat: Hat,
+    /// Cadeira de praia: 0 = sem cadeira; (0, 1] = abrindo/fechando; 1 = aberta com o pet sentado.
+    pub chair: f32,
 }
 
 /// Imagem RGBA comum (prévia na janela de personalização e testes).
@@ -77,20 +79,143 @@ pub fn draw_sprite<S: Surface>(
     let sx0 = win_w / 2 - sprite_w / 2;
     let sy0 = win_h - sprite_h;
     let edge = |i: i32| (i as f32 * k).round() as i32;
+    // sentado: o corpo afunda na cadeira (só na segunda metade da abertura)
+    let sink = if look.chair > 0.0 {
+        let unit = (sheet.fw as f32 / 32.0).max(1.0);
+        (CHAIR_SINK * unit * smoothstep((look.chair - 0.5) * 2.0) * k).round() as i32
+    } else {
+        0
+    };
+    let chair = (look.chair > 0.0).then(|| ChairGeom::new(sheet, k, look.chair, (sx0, sy0)));
+    if let Some(c) = &chair {
+        c.draw(s, ChairLayer::Back);
+    }
+    // sentado, as perninhas ficam escondidas embaixo do assento: não desenha abaixo dele
+    let clip_y = match &chair {
+        Some(c) if sink > 0 => c.seat_bottom_y(),
+        _ => i32::MAX,
+    };
     for y in 0..fh {
+        if sy0 + sink + edge(y) >= clip_y {
+            break;
+        }
         for x in 0..fw {
             let srcx = if flip { fw - 1 - x } else { x };
             let p = sheet.img.get_pixel(frame.0 + srcx as u32, frame.1 + y as u32).0;
             if p[3] == 0 {
                 continue;
             }
-            s.fill_rect(sx0 + edge(x), sy0 + edge(y), sx0 + edge(x + 1), sy0 + edge(y + 1), p);
+            s.fill_rect(sx0 + edge(x), sy0 + sink + edge(y), sx0 + edge(x + 1), sy0 + sink + edge(y + 1), p);
         }
     }
     if look.hat != Hat::None {
-        draw_hat(s, sheet, frame, flip, k, look.hat, (sx0, sy0));
+        draw_hat(s, sheet, frame, flip, k, look.hat, (sx0, sy0 + sink));
+    }
+    if let Some(c) = &chair {
+        c.draw(s, ChairLayer::Front);
     }
     SpriteRect { x0: sx0, y0: sy0, w: sprite_w, h: sprite_h }
+}
+
+/// Quanto o corpo afunda na cadeira (px da arte).
+const CHAIR_SINK: f32 = 3.0;
+
+fn smoothstep(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum ChairLayer {
+    /// Encosto e armação: atrás do pet.
+    Back,
+    /// Assento, pernas e braços: na frente do pet.
+    Front,
+}
+
+/// Cadeira de praia listrada, em pixel art. Medidas em "pixels da arte" (como os chapéus):
+/// x em relação ao centro do corpo, h = altura acima do chão.
+struct ChairGeom {
+    k: f32,
+    origin: (i32, i32),
+    unit: f32,
+    cx: f32,
+    ground: f32,
+    /// Escalas da animação de abrir (largura e altura).
+    ws: f32,
+    hs: f32,
+}
+
+const WOOD: [u8; 4] = [0x8B, 0x5A, 0x2B, 255];
+const WOOD_DARK: [u8; 4] = [0x63, 0x3E, 0x1E, 255];
+const STRIPE_A: [u8; 4] = [0x3E, 0x6F, 0xC9, 255];
+const STRIPE_B: [u8; 4] = [0xF4, 0xF1, 0xE8, 255];
+const STRIPE_SHADE: [u8; 4] = [0x2D, 0x52, 0x9C, 255];
+
+impl ChairGeom {
+    fn new(sheet: &Sheet, k: f32, open: f32, origin: (i32, i32)) -> Self {
+        let (cx, ground) = sheet.chair_anchor();
+        let e = smoothstep(open);
+        Self {
+            k,
+            origin,
+            unit: (sheet.fw as f32 / 32.0).max(1.0),
+            cx: cx as f32,
+            ground: ground as f32,
+            ws: 0.1 + 0.9 * e,
+            hs: 0.4 + 0.6 * e,
+        }
+    }
+
+    /// Retângulo [dx0, dx1) x [h0, h1) em px da arte.
+    fn rect<S: Surface>(&self, s: &mut S, dx: (f32, f32), h: (f32, f32), c: [u8; 4]) {
+        let to_x = |dx: f32| self.origin.0 + ((self.cx + dx * self.ws * self.unit) * self.k).round() as i32;
+        let to_y = |h: f32| self.origin.1 + ((self.ground - h * self.hs * self.unit) * self.k).round() as i32;
+        let (x0, x1) = (to_x(dx.0), to_x(dx.1));
+        let (y0, y1) = (to_y(h.1), to_y(h.0));
+        s.fill_rect(x0, y0, x1.max(x0 + 1), y1.max(y0 + 1), c);
+    }
+
+    /// Linha (px da janela) da base do assento.
+    fn seat_bottom_y(&self) -> i32 {
+        self.origin.1 + ((self.ground - 4.0 * self.hs * self.unit) * self.k).round() as i32
+    }
+
+    fn stripes<S: Surface>(&self, s: &mut S, dx: (i32, i32), h: (f32, f32)) {
+        let mut x = dx.0;
+        while x < dx.1 {
+            let c = if ((x - dx.0) / 2) % 2 == 0 { STRIPE_A } else { STRIPE_B };
+            self.rect(s, (x as f32, (x + 2).min(dx.1) as f32), h, c);
+            x += 2;
+        }
+    }
+
+    fn draw<S: Surface>(&self, s: &mut S, layer: ChairLayer) {
+        match layer {
+            ChairLayer::Back => {
+                // postes e barra de cima
+                self.rect(s, (-12.0, -10.0), (3.0, 25.0), WOOD);
+                self.rect(s, (10.0, 12.0), (3.0, 25.0), WOOD);
+                self.rect(s, (-12.0, 12.0), (24.0, 26.0), WOOD);
+                self.rect(s, (-12.0, 12.0), (24.0, 25.0), WOOD_DARK);
+                // lona do encosto
+                self.stripes(s, (-10, 10), (6.0, 24.0));
+            }
+            ChairLayer::Front => {
+                // pernas
+                self.rect(s, (-11.0, -9.0), (0.0, 4.0), WOOD);
+                self.rect(s, (9.0, 11.0), (0.0, 4.0), WOOD);
+                // assento
+                self.stripes(s, (-12, 12), (4.0, 8.0));
+                self.rect(s, (-12.0, 12.0), (4.0, 5.0), STRIPE_SHADE);
+                // braços
+                self.rect(s, (-13.0, -9.0), (8.0, 10.0), WOOD);
+                self.rect(s, (9.0, 13.0), (8.0, 10.0), WOOD);
+                self.rect(s, (-13.0, -9.0), (8.0, 8.8), WOOD_DARK);
+                self.rect(s, (9.0, 13.0), (8.0, 8.8), WOOD_DARK);
+            }
+        }
+    }
 }
 
 /// Chapéu sentado no topo da cabeça do quadro atual. Cada pixel da arte vale `fw/32` px do quadro
@@ -243,7 +368,7 @@ mod tests {
             for (col, hat) in hats::ALL.iter().enumerate() {
                 let mut cell = Raster::new(cw, ch);
                 let frame = sheet.frame_origin(anim, 0.3);
-                draw_sprite(&mut cell, &sheet, frame, col % 2 == 1, K, &Look { hat: *hat });
+                draw_sprite(&mut cell, &sheet, frame, col % 2 == 1, K, &Look { hat: *hat, ..Look::default() });
                 for y in 0..ch {
                     for x in 0..cw {
                         let i = ((y * cw + x) * 4) as usize;
@@ -254,5 +379,32 @@ mod tests {
             }
         }
         image::RgbaImage::from_raw(sheet_img.w as u32, sheet_img.h as u32, sheet_img.rgba).unwrap().save(out).unwrap();
+    }
+
+    /// Prévia da cadeira abrindo (0..1), sentado com cada chapéu e fechando:
+    /// `CLAUDEPET_DUMP=/tmp/cadeira.png cargo test gerar_previa_da_cadeira -- --ignored`
+    #[test]
+    #[ignore]
+    fn gerar_previa_da_cadeira() {
+        let Some(out) = std::env::var_os("CLAUDEPET_DUMP") else { return };
+        let sheet = Sheet::load();
+        const K: f32 = 3.0;
+        let (cw, ch) = ((sheet.fw as f32 * K) as i32 + 8, (sheet.fh as f32 * K) as i32 + 30);
+        let steps = [0.05, 0.2, 0.4, 0.6, 0.8, 1.0];
+        let mut img = Raster::new(cw * steps.len() as i32, ch * 2);
+        for (col, open) in steps.iter().enumerate() {
+            for (row, hat) in [Hat::None, Hat::Coroa].iter().enumerate() {
+                let mut cell = Raster::new(cw, ch);
+                let frame = sheet.frame_origin("idle", 0.0);
+                draw_sprite(&mut cell, &sheet, frame, false, K, &Look { hat: *hat, chair: *open });
+                for y in 0..ch {
+                    for x in 0..cw {
+                        let i = ((y * cw + x) * 4) as usize;
+                        img.put(col as i32 * cw + x, row as i32 * ch + y, [cell.rgba[i], cell.rgba[i + 1], cell.rgba[i + 2], cell.rgba[i + 3]]);
+                    }
+                }
+            }
+        }
+        image::RgbaImage::from_raw(img.w as u32, img.h as u32, img.rgba).unwrap().save(out).unwrap();
     }
 }

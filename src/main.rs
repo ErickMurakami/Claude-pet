@@ -430,7 +430,7 @@ impl PetApp {
             .bubble
             .as_ref()
             .map(|b| BubbleSpec { text: &b.text, tip: b.tip });
-        let look = Look { hat: self.cfg.hat };
+        let look = Look { hat: self.cfg.hat, chair: self.pet.chair_openness(now) };
         pw.render(&self.sheet, frame, self.pet.dir < 0.0, k, win_w, win_h, left, top, bubble, &look, dpi);
         if now - self.last_topmost > 3.0 {
             self.last_topmost = now;
@@ -512,7 +512,7 @@ impl PetApp {
         let (fw, fh) = (self.sheet.fw as f32, self.sheet.fh as f32);
         let mut r = gfx::Raster::new((fw * K) as i32 + 20, (fh * K) as i32 + 60);
         let frame = self.sheet.frame_origin("idle", 0.0);
-        gfx::draw_sprite(&mut r, &self.sheet, frame, false, K, &Look { hat });
+        gfx::draw_sprite(&mut r, &self.sheet, frame, false, K, &Look { hat, chair: 0.0 });
         egui::ColorImage::from_rgba_unmultiplied([r.w as usize, r.h as usize], &r.rgba)
     }
 

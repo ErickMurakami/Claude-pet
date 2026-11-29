@@ -19,6 +19,7 @@ pub enum Event {
 #[derive(Debug, Clone, Copy)]
 pub enum MenuCmd {
     OpenChat,
+    #[cfg_attr(not(windows), allow(dead_code))]
     Customize,
     Sleep,
     Wake,
