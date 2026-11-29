@@ -14,6 +14,7 @@ filho. O uso conta no limite normal da sua assinatura.
 |---|---|
 | Clique no pet ou no balão | Abre o chat (já com o print da tela, que você pode desmarcar) |
 | Arrastar | Ele fica pendurado, com as perninhas balançando, e cai de volta na barra quando você solta |
+| Arremessar (arrastar e soltar em movimento) | Ele sai voando com a velocidade do seu gesto e **quica** nas laterais (os cantos da tela), no teto e no chão, até parar |
 | Chacoalhar (arrastar de um lado para o outro rápido) | Fica **zonzo**: olhos em espiral e estrelinhas girando |
 | Botão direito | Menu: Abrir chat · Personalizar · Dormir/Acordar · Fechar ClaudePet |
 | Personalizar (menu, bandeja ou botão 🎨 do chat) | Escolhe o **nome** do mascote e um **chapéu** (cartola, boné, chapéu de festa, coroa, gorro de Natal, chapéu de bruxo), com prévia. O nome aparece no chat e na personalidade do Claude |

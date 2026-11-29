@@ -1,5 +1,16 @@
 //! Estado e "física" do mascote. Unidades: pixels físicos da tela; tempo em segundos.
 
+use std::collections::VecDeque;
+
+/// Quanto da velocidade sobra ao bater numa parede, no teto e no chão (quicada).
+const WALL_BOUNCE: f32 = 0.72;
+const CEILING_BOUNCE: f32 = 0.55;
+const FLOOR_BOUNCE: f32 = 0.55;
+/// Atrito horizontal ao quicar/deslizar no chão (por segundo).
+const FLOOR_FRICTION: f32 = 7.0;
+/// Janela (s) das amostras do arrasto usadas para medir a velocidade do arremesso.
+const THROW_WINDOW: f64 = 0.12;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum State {
     Walk,
@@ -20,7 +31,12 @@ pub struct Pet {
     pub x: f32,
     /// Altura acima do chão (px físicos), > 0 quando segurado/caindo.
     pub lift: f32,
+    /// Velocidade vertical (px/s), positiva = caindo.
     vy: f32,
+    /// Velocidade horizontal (px/s) depois de ser arremessado.
+    vx: f32,
+    /// Últimas posições do arrasto: (tempo, x, altura).
+    drag_samples: VecDeque<(f64, f32, f32)>,
     /// +1 direita, -1 esquerda.
     pub dir: f32,
     pub state: State,
@@ -47,6 +63,8 @@ impl Pet {
             x,
             lift: 0.0,
             vy: 0.0,
+            vx: 0.0,
+            drag_samples: VecDeque::new(),
             dir: -1.0,
             state: State::Idle,
             state_until: now + 1.5,
@@ -114,6 +132,9 @@ impl Pet {
     pub fn start_drag(&mut self, now: f64) {
         self.dragging = true;
         self.sleeping = false;
+        self.vx = 0.0;
+        self.vy = 0.0;
+        self.drag_samples.clear();
         self.shake_last_x = self.x;
         self.shake_dir = 0.0;
         self.shake_travel = 0.0;
@@ -127,6 +148,10 @@ impl Pet {
         let dx = x - self.shake_last_x;
         self.x = x;
         self.lift = lift.max(0.0);
+        self.drag_samples.push_back((now, x, self.lift));
+        while self.drag_samples.front().is_some_and(|s| now - s.0 > THROW_WINDOW) {
+            self.drag_samples.pop_front();
+        }
         if dx.abs() < 1.0 {
             return false;
         }
@@ -151,9 +176,26 @@ impl Pet {
         false
     }
 
-    pub fn release(&mut self, now: f64) {
+    /// Solta o pet. A velocidade do arrasto (últimos ~0,12 s) vira o arremesso, limitada a `max_speed` px/s.
+    pub fn release(&mut self, now: f64, max_speed: f32) {
         self.dragging = false;
+        self.vx = 0.0;
         self.vy = 0.0;
+        if let (Some(&(t0, x0, l0)), Some(&(t1, x1, l1))) = (self.drag_samples.front(), self.drag_samples.back()) {
+            // só conta se ainda estava se mexendo agora (parou antes de soltar = cai reto)
+            if t1 - t0 >= 0.03 && now - t1 < 0.1 {
+                let dt = (t1 - t0) as f32;
+                let (vx, vup) = ((x1 - x0) / dt, (l1 - l0) / dt);
+                let speed = vx.hypot(vup);
+                let k = if speed > max_speed { max_speed / speed } else { 1.0 };
+                self.vx = vx * k;
+                self.vy = -vup * k; // vy positivo = caindo
+                if self.vx.abs() > 1.0 {
+                    self.dir = self.vx.signum();
+                }
+            }
+        }
+        self.drag_samples.clear();
         if self.is_dizzy(now) {
             self.dizzy_until = self.dizzy_until.max(now + 3.5);
         }
@@ -168,6 +210,7 @@ impl Pet {
         (min_x, max_x): (f32, f32),
         speed: f32,
         gravity: f32,
+        max_lift: f32,
         chat_open: bool,
         tip_interval: impl FnOnce() -> f64,
     ) {
@@ -188,14 +231,8 @@ impl Pet {
         if self.dragging {
             return;
         }
-        if self.lift > 0.0 {
-            self.vy += gravity * dt;
-            self.lift -= self.vy * dt;
-            if self.lift <= 0.0 {
-                self.lift = 0.0;
-                self.vy = 0.0;
-                self.set_state(State::Idle, now, 1.0);
-            }
+        if self.lift > 0.0 || self.vy != 0.0 || self.vx != 0.0 {
+            self.fly(dt, now, (min_x, max_x), gravity, max_lift);
             return;
         }
         if self.thinking || self.paused || self.sleeping || self.is_dizzy(now) {
@@ -232,6 +269,53 @@ impl Pet {
     }
 }
 
+impl Pet {
+    /// Voo, quicadas e deslize depois de soltar/arremessar: gravidade, paredes (cantos da tela), teto e chão.
+    fn fly(&mut self, dt: f32, now: f64, (min_x, max_x): (f32, f32), gravity: f32, max_lift: f32) {
+        let max_x = max_x.max(min_x);
+        // horizontal: quica nas paredes
+        self.x += self.vx * dt;
+        if self.x < min_x {
+            self.x = min_x;
+            self.vx = self.vx.abs() * WALL_BOUNCE;
+        } else if self.x > max_x {
+            self.x = max_x;
+            self.vx = -self.vx.abs() * WALL_BOUNCE;
+        }
+        if self.vx.abs() > 1.0 {
+            self.dir = self.vx.signum();
+        }
+
+        // vertical
+        self.vy += gravity * dt;
+        self.lift -= self.vy * dt;
+        if self.lift > max_lift {
+            self.lift = max_lift;
+            if self.vy < 0.0 {
+                self.vy = -self.vy * CEILING_BOUNCE; // bateu a cabeça no teto
+            }
+        }
+        if self.lift <= 0.0 {
+            self.lift = 0.0;
+            if self.vy > gravity * 0.08 {
+                self.vy = -self.vy * FLOOR_BOUNCE; // quica
+                self.vx *= 0.85;
+            } else {
+                self.vy = 0.0; // parou de quicar
+            }
+        }
+
+        // no chão, sem quicar: desliza até parar
+        if self.lift == 0.0 && self.vy == 0.0 {
+            self.vx *= (1.0 - FLOOR_FRICTION * dt).max(0.0);
+            if self.vx.abs() < 12.0 {
+                self.vx = 0.0;
+                self.set_state(State::Idle, now, 1.0);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -259,7 +343,7 @@ mod tests {
         assert!(became);
         assert!(p.is_dizzy(t));
         assert_eq!(p.anim(t), "dizzy");
-        p.release(t);
+        p.release(t, 3000.0);
         assert!(p.is_dizzy(t + 3.0), "continua zonzo um tempinho depois de soltar");
         assert!(!p.is_dizzy(t + 6.0), "passa depois de alguns segundos");
     }
@@ -291,12 +375,126 @@ mod tests {
         let x0 = p.x;
         p.next_tip_at = 0.0;
         for i in 0..100 {
-            p.update(0.033, 1.0 + i as f64 * 0.033, (0.0, 2000.0), 100.0, 1000.0, false, || 60.0);
+            p.update(0.033, 1.0 + i as f64 * 0.033, (0.0, 2000.0), 100.0, 1000.0, 800.0, false, || 60.0);
         }
         assert_eq!(p.x, x0);
         assert!(p.bubble.is_none());
         p.wake(5.0);
         assert!(!p.sleeping);
         assert_eq!(p.anim(5.1), "wave");
+    }
+
+    const G: f32 = 2600.0;
+    const BOUNDS: (f32, f32) = (50.0, 950.0);
+
+    /// Roda a física `secs` segundos a 60 fps.
+    fn simulate(p: &mut Pet, start: f64, secs: f64, max_lift: f32) -> f64 {
+        let mut t = start;
+        while t < start + secs {
+            t += 1.0 / 60.0;
+            p.update(1.0 / 60.0, t, BOUNDS, 40.0, G, max_lift, false, || 999.0);
+        }
+        t
+    }
+
+    /// Arrasta em linha reta a `vx` px/s e `vup` px/s (para cima) por 0,3 s e solta.
+    fn throw(p: &mut Pet, x0: f32, lift0: f32, vx: f32, vup: f32) -> f64 {
+        p.start_drag(0.0);
+        let mut t = 0.0;
+        while t < 0.3 {
+            t += 1.0 / 60.0;
+            p.drag_to(x0 + vx * t as f32, lift0 + vup * t as f32, t, 30.0);
+        }
+        p.release(t, 3000.0);
+        t
+    }
+
+    #[test]
+    fn arremesso_herda_a_velocidade_do_arrasto() {
+        let mut p = Pet::new(500.0, 0.0, 999.0);
+        throw(&mut p, 500.0, 100.0, 900.0, 0.0);
+        assert!((p.vx - 900.0).abs() < 60.0, "vx = {}", p.vx);
+        assert_eq!(p.dir, 1.0);
+    }
+
+    #[test]
+    fn arremesso_e_limitado_pela_velocidade_maxima() {
+        let mut p = Pet::new(500.0, 0.0, 999.0);
+        p.start_drag(0.0);
+        p.drag_to(100.0, 0.0, 0.0, 30.0);
+        p.drag_to(900.0, 0.0, 0.05, 30.0); // 16000 px/s
+        p.release(0.05, 3000.0);
+        assert!(p.vx <= 3000.0 + 1.0);
+    }
+
+    #[test]
+    fn parar_antes_de_soltar_nao_arremessa() {
+        let mut p = Pet::new(500.0, 0.0, 999.0);
+        p.start_drag(0.0);
+        p.drag_to(300.0, 80.0, 0.0, 30.0);
+        p.drag_to(600.0, 80.0, 0.05, 30.0);
+        p.drag_to(600.0, 80.0, 0.3, 30.0); // ficou parado
+        p.release(0.3, 3000.0);
+        assert_eq!(p.vx, 0.0);
+    }
+
+    #[test]
+    fn quica_na_parede_e_volta() {
+        let mut p = Pet::new(800.0, 0.0, 999.0);
+        let mut t = throw(&mut p, 800.0, 60.0, 1200.0, 0.0);
+        let (mut min_x, mut max_x) = (f32::MAX, f32::MIN);
+        let mut bounced = false;
+        for _ in 0..240 {
+            t += 1.0 / 60.0;
+            p.update(1.0 / 60.0, t, BOUNDS, 40.0, G, 800.0, false, || 999.0);
+            min_x = min_x.min(p.x);
+            max_x = max_x.max(p.x);
+            bounced |= p.vx < 0.0;
+        }
+        assert!(bounced, "deveria voltar depois de bater na parede direita");
+        assert!(max_x <= BOUNDS.1 && min_x >= BOUNDS.0, "nunca sai da área de trabalho");
+        assert!(p.x < BOUNDS.1 - 20.0, "voltou da parede (x = {})", p.x);
+    }
+
+    #[test]
+    fn quica_no_chao_e_para() {
+        let mut p = Pet::new(500.0, 0.0, 999.0);
+        p.lift = 300.0;
+        let mut t = 0.0;
+        let (mut touched, mut rose_again) = (false, false);
+        for _ in 0..600 {
+            t += 1.0 / 60.0;
+            p.update(1.0 / 60.0, t, BOUNDS, 40.0, G, 800.0, false, || 999.0);
+            if p.lift == 0.0 {
+                touched = true;
+            } else if touched {
+                rose_again = true;
+            }
+        }
+        assert!(touched && rose_again, "tem que quicar ao menos uma vez");
+        assert_eq!(p.lift, 0.0, "e no fim fica no chão");
+        assert_eq!(p.vy, 0.0);
+    }
+
+    #[test]
+    fn jogar_para_cima_bate_no_teto() {
+        let mut p = Pet::new(500.0, 0.0, 999.0);
+        let mut t = throw(&mut p, 500.0, 100.0, 0.0, 2500.0);
+        let mut peak: f32 = 0.0;
+        for _ in 0..180 {
+            t += 1.0 / 60.0;
+            p.update(1.0 / 60.0, t, BOUNDS, 40.0, G, 400.0, false, || 999.0);
+            peak = peak.max(p.lift);
+        }
+        assert!(peak <= 400.0 + 0.01, "não passa do teto (pico {peak})");
+    }
+
+    #[test]
+    fn desliza_no_chao_ate_parar() {
+        let mut p = Pet::new(300.0, 0.0, 999.0);
+        p.vx = 600.0;
+        simulate(&mut p, 0.0, 3.0, 800.0);
+        assert_eq!(p.vx, 0.0);
+        assert!(p.x > 300.0 && p.x < BOUNDS.1);
     }
 }

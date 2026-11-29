@@ -37,6 +37,8 @@ const WIN_W: f32 = 270.0;
 const BUBBLE_SPACE: f32 = 72.0;
 /// Folga abaixo dos pés: 1/16 da altura do quadro (2 px num quadro de 32).
 const FOOT_PAD_FRAC: f32 = 1.0 / 16.0;
+/// Gravidade do pet (px lógicos/s²).
+const GRAVITY: f32 = 2600.0;
 const CHAT_SIZE: [f32; 2] = [380.0, 520.0];
 const HOST_TITLE: &str = "ClaudePet Host";
 const CUSTOMIZE_SIZE: [f32; 2] = [360.0, 470.0];
@@ -66,6 +68,7 @@ struct PetApp {
     floor: f32,
     work_left: f32,
     work_right: f32,
+    work_top: f32,
     chat: ChatState,
     /// A janela do chat já foi excluída das capturas (Windows).
     chat_excluded: bool,
@@ -119,6 +122,7 @@ impl PetApp {
             floor: work.bottom as f32,
             work_left: work.left as f32,
             work_right: work.right as f32,
+            work_top: work.top as f32,
             chat: ChatState::default(),
             chat_excluded: false,
             menu_pos: None,
@@ -152,6 +156,7 @@ impl PetApp {
         self.floor = work.bottom as f32;
         self.work_left = work.left as f32;
         self.work_right = work.right as f32;
+        self.work_top = work.top as f32;
     }
 
     fn open_chat(&mut self, ctx: &egui::Context) {
@@ -340,7 +345,7 @@ impl PetApp {
             match ev {
                 Event::DragStart => self.pet.start_drag(now),
                 Event::DragMove => {} // posição lida do cursor a cada frame
-                Event::DragEnd => self.pet.release(now),
+                Event::DragEnd => self.pet.release(now, 1.2 * GRAVITY * self.dpi()),
                 Event::Click => {
                     if self.pet.sleeping {
                         self.pet.wake(now);
@@ -392,20 +397,23 @@ impl PetApp {
         let k = sprite_px / self.sheet.fh as f32;
         let half = sprite_px * 0.4;
         let bounds = (self.work_left + half, self.work_right - half);
+        // teto: o topo do sprite não passa do topo da área de trabalho
+        let max_lift = (self.floor - self.work_top - sprite_px).max(0.0);
         let cfg = &self.cfg;
         self.pet.update(
             dt,
             now,
             bounds,
             cfg.walk_speed * dpi,
-            2600.0 * dpi,
+            GRAVITY * dpi,
+            max_lift,
             self.chat.open,
             || cfg.tip_interval_secs(),
         );
         if self.pet.dragging {
             let (cx, cy) = win::cursor_pos();
             let x = (cx as f32).clamp(bounds.0, bounds.1.max(bounds.0));
-            let lift = self.floor - cy as f32 - sprite_px * 0.35;
+            let lift = (self.floor - cy as f32 - sprite_px * 0.35).min(max_lift);
             self.pet.drag_to(x, lift, now, 30.0 * dpi);
         }
         petwin::set_menu_sleeping(self.pet.sleeping);
