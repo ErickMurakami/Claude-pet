@@ -3,9 +3,9 @@
 use std::collections::VecDeque;
 
 /// Quanto da velocidade sobra ao bater numa parede, no teto e no chão (quicada).
-const WALL_BOUNCE: f32 = 0.72;
-const CEILING_BOUNCE: f32 = 0.55;
-const FLOOR_BOUNCE: f32 = 0.55;
+const WALL_BOUNCE: f32 = 0.45;
+const CEILING_BOUNCE: f32 = 0.4;
+const FLOOR_BOUNCE: f32 = 0.4;
 /// Atrito horizontal ao quicar/deslizar no chão (por segundo).
 const FLOOR_FRICTION: f32 = 7.0;
 /// Cadeira de praia: tempo para abrir/fechar (s) e quanto tempo ele fica sentado (s, mín..máx).

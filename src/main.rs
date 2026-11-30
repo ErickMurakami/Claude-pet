@@ -40,6 +40,8 @@ const BUBBLE_SPACE: f32 = 72.0;
 const FOOT_PAD_FRAC: f32 = 1.0 / 16.0;
 /// Gravidade do pet (px lógicos/s²).
 const GRAVITY: f32 = 2600.0;
+/// Velocidade máxima de arremesso (múltiplo da gravidade, px/s): mais baixa = quicadas mais suaves.
+const THROW_MAX_SPEED: f32 = 0.8;
 const CHAT_SIZE: [f32; 2] = [380.0, 520.0];
 const HOST_TITLE: &str = "ClaudePet Host";
 const CUSTOMIZE_SIZE: [f32; 2] = [400.0, 620.0];
@@ -350,7 +352,7 @@ impl PetApp {
             match ev {
                 Event::DragStart => self.pet.start_drag(now),
                 Event::DragMove => {} // posição lida do cursor a cada frame
-                Event::DragEnd => self.pet.release(now, 1.2 * GRAVITY * self.dpi()),
+                Event::DragEnd => self.pet.release(now, THROW_MAX_SPEED * GRAVITY * self.dpi()),
                 Event::Click => {
                     if self.pet.sleeping {
                         self.pet.wake(now);
