@@ -22,6 +22,12 @@ const WORK_SPEED_BOOST: f32 = 1.4;
 /// Chance de, ao começar a trabalhar (e a cada ~1 min depois), ele "cozinhar" em vez de construir.
 const COOK_CHANCE: f32 = 0.15;
 
+/// Duração das animações curtas (s): ~ quadros / fps da folha.
+const HOP_SECS: f64 = 0.45;
+const LAND_SECS: f64 = 0.3;
+const WALL_SECS: f64 = 0.3;
+const LOOK_SECS: f64 = 1.2;
+
 /// Janela (s) das amostras do arrasto usadas para medir a velocidade do arremesso.
 const THROW_WINDOW: f64 = 0.12;
 
@@ -55,6 +61,13 @@ pub struct Pet {
     /// Altura acima do chão (px físicos), > 0 quando segurado/caindo.
     pub lift: f32,
     pub chair: Chair,
+    hop_until: f64,
+    land_until: f64,
+    wall_until: f64,
+    look_until: f64,
+    oneshot_start: f64,
+    /// Maior velocidade de queda do arremesso atual (px/s): decide se a aterrissagem agacha.
+    impact: f32,
     /// Chance de cozinhar ao trabalhar (0 desliga; vem do config "easter_eggs").
     pub cook_chance: f32,
     cooking: bool,
@@ -105,6 +118,12 @@ impl Pet {
             vy: 0.0,
             vx: 0.0,
             chair: Chair::None,
+            hop_until: 0.0,
+            land_until: 0.0,
+            wall_until: 0.0,
+            look_until: 0.0,
+            oneshot_start: 0.0,
+            impact: 0.0,
             cook_chance: COOK_CHANCE,
             cooking: false,
             cook_reroll_at: 0.0,
@@ -143,8 +162,18 @@ impl Pet {
         if self.is_dizzy(now) {
             return "dizzy";
         }
+        // bateu na parede / pulinho de alegria: animações curtas que tocam do começo ao fim
+        if now < self.wall_until {
+            return "wall";
+        }
+        if now < self.hop_until && !self.sleeping && !self.dragging {
+            return "hop";
+        }
         if self.dragging || self.lift > 0.0 {
             return "held";
+        }
+        if now < self.land_until && !self.sleeping {
+            return "land"; // aterrissou: agacha e levanta
         }
         if self.sleeping {
             return "sleep";
@@ -155,9 +184,26 @@ impl Pet {
         }
         match self.state {
             State::Walk => "walk",
+            State::Idle if now < self.look_until => "look", // olha para os lados
             State::Idle => "idle",
             State::Wave => "wave",
             State::Talk => "talk",
+        }
+    }
+
+    /// Instante a usar na folha de sprites: animações curtas começam no primeiro quadro quando disparam.
+    pub fn anim_clock(&self, now: f64) -> f64 {
+        match self.anim(now) {
+            "hop" | "land" | "wall" => now - self.oneshot_start,
+            _ => now,
+        }
+    }
+
+    /// Pulinho de alegria (clique, acordar, dica).
+    pub fn hop(&mut self, now: f64) {
+        if !self.sleeping && !self.dragging && now >= self.hop_until {
+            self.hop_until = now + HOP_SECS;
+            self.oneshot_start = now;
         }
     }
 
@@ -168,6 +214,9 @@ impl Pet {
 
     pub fn show_bubble(&mut self, text: &str, now: f64, dur: f64, tip: bool) {
         self.bubble = Some(Bubble { text: text.into(), until: now + dur, tip });
+        if tip {
+            self.hop(now); // chama a atenção com um pulinho
+        }
         if !self.sleeping {
             self.set_state(State::Wave, now, dur.min(4.0));
         }
@@ -180,6 +229,7 @@ impl Pet {
 
     pub fn wake(&mut self, now: f64) {
         self.sleeping = false;
+        self.hop(now);
         self.set_state(State::Wave, now, 1.5);
     }
 
@@ -330,6 +380,12 @@ impl Pet {
                         self.start_chair(now);
                         return;
                     }
+                    // às vezes só olha em volta antes de seguir
+                    if self.state == State::Idle && now >= self.look_until && fastrand::f32() < 0.3 {
+                        self.look_until = now + LOOK_SECS;
+                        self.set_state(State::Idle, now, LOOK_SECS + 0.2);
+                        return;
+                    }
                     if fastrand::f32() < 0.35 {
                         self.dir = -self.dir;
                     }
@@ -352,8 +408,10 @@ impl Pet {
             || (self.busy() && !self.paused && !self.sleeping && now >= self.work_pause_until);
         if self.dragging || self.lift > 0.0 || self.vx != 0.0 || self.vy != 0.0 {
             Duration::from_millis(16)
-        } else if moving && !self.paused && !self.sleeping {
+        } else if now < self.hop_until || now < self.wall_until || now < self.land_until {
             Duration::from_millis(33)
+        } else if moving && !self.paused && !self.sleeping {
+            Duration::from_millis(24)
         } else {
             Duration::from_millis(80)
         }
@@ -482,11 +540,20 @@ impl Pet {
         let max_x = max_x.max(min_x);
         // horizontal: quica nas paredes
         self.x += self.vx * dt;
+        let hit_wall = |v: f32| v.abs() > gravity * 0.15; // batida de verdade (não só encostar)
         if self.x < min_x {
             self.x = min_x;
+            if hit_wall(self.vx) {
+                self.wall_until = now + WALL_SECS;
+                self.oneshot_start = now;
+            }
             self.vx = self.vx.abs() * WALL_BOUNCE;
         } else if self.x > max_x {
             self.x = max_x;
+            if hit_wall(self.vx) {
+                self.wall_until = now + WALL_SECS;
+                self.oneshot_start = now;
+            }
             self.vx = -self.vx.abs() * WALL_BOUNCE;
         }
         if self.vx.abs() > 1.0 {
@@ -508,10 +575,16 @@ impl Pet {
         if self.lift <= 0.0 {
             self.lift = 0.0;
             if self.vy > gravity * 0.08 {
+                self.impact = self.impact.max(self.vy);
                 self.vy = -self.vy * FLOOR_BOUNCE; // quica
                 self.vx *= 0.85;
             } else {
                 self.vy = 0.0; // parou de quicar
+                if self.impact > gravity * 0.25 {
+                    self.land_until = now + LAND_SECS; // pousou de vez: agacha e levanta
+                    self.oneshot_start = now;
+                }
+                self.impact = 0.0;
             }
         }
 
@@ -591,7 +664,8 @@ mod tests {
         assert!(p.bubble.is_none());
         p.wake(5.0);
         assert!(!p.sleeping);
-        assert_eq!(p.anim(5.1), "wave");
+        assert_eq!(p.anim(5.1), "hop", "acorda com um pulinho");
+        assert_eq!(p.anim(5.0 + HOP_SECS + 0.2), "wave");
     }
 
     fn step(p: &mut Pet, t: &mut f64, secs: f64, chat_open: bool) {
@@ -673,6 +747,56 @@ mod tests {
     }
 
     #[test]
+    fn pulinho_ao_acordar_e_ao_mostrar_a_dica() {
+        let mut p = Pet::new(500.0, 0.0, 999.0);
+        p.sleep();
+        p.wake(1.0);
+        assert_eq!(p.anim(1.1), "hop");
+        assert!(p.anim_clock(1.1) < 0.2, "o pulinho começa do primeiro quadro");
+        assert_ne!(p.anim(1.0 + HOP_SECS + 0.1), "hop");
+        let mut q = Pet::new(500.0, 0.0, 999.0);
+        q.show_bubble("oi", 5.0, 3.0, false);
+        assert_ne!(q.anim(5.1), "hop", "só a dica faz o pulinho");
+        q.show_bubble(TIP_TEXT, 9.0, 3.0, true);
+        assert_eq!(q.anim(9.1), "hop");
+    }
+
+    #[test]
+    fn aterrissagem_dura_agacha_e_batida_na_parede_amassa() {
+        let mut p = Pet::new(500.0, 0.0, 999.0);
+        p.lift = 300.0;
+        let (mut t, mut landed) = (0.0, false);
+        for _ in 0..400 {
+            t += 1.0 / 60.0;
+            p.update(1.0 / 60.0, t, BOUNDS, 40.0, G, 800.0, false, || 999.0);
+            landed |= p.anim(t) == "land";
+        }
+        assert!(landed, "queda de 300 px termina agachando");
+
+        let mut w = Pet::new(900.0, 0.0, 999.0);
+        let mut t = throw(&mut w, 900.0, 60.0, 1500.0, 0.0);
+        let mut bonk = false;
+        for _ in 0..120 {
+            t += 1.0 / 60.0;
+            w.update(1.0 / 60.0, t, BOUNDS, 40.0, G, 800.0, false, || 999.0);
+            bonk |= w.anim(t) == "wall";
+        }
+        assert!(bonk, "bater na parede com força dispara a animação");
+    }
+
+    #[test]
+    fn de_vez_em_quando_olha_em_volta() {
+        let mut p = Pet::new(500.0, 0.0, 999.0);
+        let (mut t, mut looked) = (0.0, false);
+        for _ in 0..(60 * 120) {
+            t += 1.0 / 60.0;
+            p.update(1.0 / 60.0, t, BOUNDS, 40.0, G, 800.0, false, || 999.0);
+            looked |= p.anim(t) == "look";
+        }
+        assert!(looked, "em 2 minutos ele olha em volta ao menos uma vez");
+    }
+
+    #[test]
     fn quadro_rapido_voando_e_calmo_parado() {
         let mut p = Pet::new(500.0, 0.0, 999.0);
         p.sleep();
@@ -682,7 +806,7 @@ mod tests {
         assert!(p.frame_interval(1.0) < calm);
         p.lift = 0.0;
         p.sleep();
-        assert_eq!(p.frame_interval(1.0), calm);
+        assert_eq!(p.frame_interval(5.0), calm);
     }
 
     #[test]

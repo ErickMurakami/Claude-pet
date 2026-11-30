@@ -365,6 +365,7 @@ impl PetApp {
                         self.pet.show_bubble("Ai, tô zonzo… calma aí!", now, 3.0, false);
                     } else {
                         self.pet.bubble = None;
+                        self.pet.hop(now);
                         self.pet.next_tip_at = now + self.cfg.tip_interval_secs();
                         self.open_chat(ctx);
                     }
@@ -444,7 +445,7 @@ impl PetApp {
         let win_h = sprite_px as i32 + (BUBBLE_SPACE * dpi).round() as i32;
         let left = (self.pet.x - win_w as f32 / 2.0).round() as i32;
         let top = (self.floor - win_h as f32 + sprite_px * FOOT_PAD_FRAC - self.pet.lift).round() as i32;
-        let frame = self.sheet.frame_origin(self.pet.anim(now), now);
+        let frame = self.sheet.frame_origin(self.pet.anim(now), self.pet.anim_clock(now));
         let bubble = self
             .pet
             .bubble

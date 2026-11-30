@@ -103,7 +103,12 @@ O script faz quatro coisas:
 3. Roda [tools/import_sprites.py](tools/import_sprites.py), que remove o fundo magenta, recorta a grade 6×8, alinha os pés e o centro dos quadros, aplica a paleta do mascote e grava `assets/pet.png` e `assets/pet.json`.
 4. Gera `assets/preview_x6.png` para conferência.
 
-Animações (uma por linha): `walk`, `idle`, `talk`, `think`, `wave`, `held`, `dizzy`, `sleep`.
+Depois de importar, `python tools/extend_sprites.py` (a partir de `tools/pet_base.png`, a folha original) dobra os quadros
+de cada animação (pulinho no passo, respiração, balanço) e cria animações novas por transformações simples: `look`
+(olha para os lados), `hop` (pulinho de alegria ao clicar, acordar e na dica), `land` (agacha ao pousar de um arremesso)
+e `wall` (amassa ao bater na parede). O resultado vai para `assets/pet.png` e `assets/pet.json`.
+
+Animações (uma por linha): `walk`, `idle`, `talk`, `think`, `wave`, `held`, `dizzy`, `sleep`, `look`, `hop`, `land`, `wall`.
 Sem `assets/pet.png`, o app usa o caranguejinho desenhado em código.
 
 ## Depuração
