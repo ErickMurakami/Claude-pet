@@ -521,9 +521,9 @@ impl PetApp {
 
     /// Imagem do mascote (parado, olhando para a frente) com o chapéu escolhido.
     fn preview_image(&self, hat: Hat) -> egui::ColorImage {
-        const K: f32 = 3.0;
+        const K: f32 = 2.5;
         let (fw, fh) = (self.sheet.fw as f32, self.sheet.fh as f32);
-        let mut r = gfx::Raster::new((fw * K) as i32 + 20, (fh * K) as i32 + 60);
+        let mut r = gfx::Raster::new((fw * K) as i32 + 20, (fh * K) as i32 + 40);
         let frame = self.sheet.frame_origin("idle", 0.0);
         gfx::draw_sprite(&mut r, &self.sheet, frame, false, K, &Look { hat, ..Look::default() });
         egui::ColorImage::from_rgba_unmultiplied([r.w as usize, r.h as usize], &r.rgba)
@@ -564,6 +564,19 @@ impl PetApp {
         let (mut save, mut cancel) = (false, false);
         ctx.show_viewport_immediate(customize_id(), builder, |ui, _class| {
             cancel = ui.input(|i| i.viewport().close_requested() || i.key_pressed(egui::Key::Escape));
+            // botões fixos embaixo (sempre visíveis, mesmo com a lista de chapéus rolando)
+            egui::Panel::bottom("customize_buttons").show(ui, |ui| {
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui.add(egui::Button::new("Salvar").fill(egui::Color32::from_rgb(0xD9, 0x77, 0x57))).clicked() {
+                        save = true;
+                    }
+                    if ui.button("Cancelar").clicked() {
+                        cancel = true;
+                    }
+                });
+                ui.add_space(8.0);
+            });
             egui::CentralPanel::default().show(ui, |ui| {
                 ui.vertical_centered(|ui| {
                     if let Some((_, tex)) = &st.preview {
@@ -583,7 +596,7 @@ impl PetApp {
                 }
                 ui.add_space(8.0);
                 ui.label("Chapéu");
-                egui::ScrollArea::vertical().max_height(290.0).show(ui, |ui| {
+                egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
                         for (h, tex) in thumbs {
                             let label = egui::RichText::new(h.label()).small();
@@ -601,15 +614,6 @@ impl PetApp {
                             }
                         }
                     });
-                });
-                ui.add_space(12.0);
-                ui.horizontal(|ui| {
-                    if ui.button("Salvar").clicked() {
-                        save = true;
-                    }
-                    if ui.button("Cancelar").clicked() {
-                        cancel = true;
-                    }
                 });
             });
         });
