@@ -76,9 +76,9 @@ const CLAUDE_NAMES: [&str; 2] = ["claude.exe", "claude.cmd"];
 #[cfg(not(windows))]
 const CLAUDE_NAMES: [&str; 1] = ["claude"];
 #[cfg(windows)]
-const HOME_VAR: &str = "USERPROFILE";
+pub const HOME_VAR: &str = "USERPROFILE";
 #[cfg(not(windows))]
-const HOME_VAR: &str = "HOME";
+pub const HOME_VAR: &str = "HOME";
 
 fn base_command(claude: &Path, work_dir: &Path) -> Command {
     // claude.cmd (instalação via npm) precisa passar pelo cmd.exe.

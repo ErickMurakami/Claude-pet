@@ -22,6 +22,8 @@ pub struct Config {
     pub pet_name: String,
     /// Chapéu do mascote: none | cartola | bone | festa | coroa | natal | bruxo.
     pub hat: Hat,
+    /// Trabalha (capacete de obra) também quando o Claude Code está ocupado num terminal.
+    pub watch_terminal: bool,
     /// Caminho opcional do claude (senão: PATH, depois ~/.local/bin).
     pub claude_path: Option<String>,
 }
@@ -36,6 +38,7 @@ impl Default for Config {
             capture_default: true,
             pet_name: DEFAULT_NAME.into(),
             hat: Hat::None,
+            watch_terminal: true,
             claude_path: None,
         }
     }

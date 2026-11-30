@@ -12,6 +12,7 @@ mod pet;
 #[cfg_attr(not(windows), path = "petwin_x11.rs")]
 mod petwin;
 mod sprites;
+mod terminal;
 mod tray;
 #[cfg_attr(windows, path = "win.rs")]
 #[cfg_attr(not(windows), path = "linux.rs")]
@@ -89,6 +90,7 @@ struct PetApp {
 impl PetApp {
     fn new(cc: &eframe::CreationContext<'_>, cfg: Config, icon: Arc<egui::IconData>) -> Self {
         install_fallback_fonts(&cc.egui_ctx);
+        terminal::spawn(config::work_dir());
         let (_, work) = win::monitor_at(0, 0);
         let start_x = (work.right - 260) as f32;
 
@@ -395,6 +397,7 @@ impl PetApp {
         self.handle_pet_events(ctx, now);
         self.poll_background(ctx, now);
 
+        self.pet.terminal_busy = self.cfg.watch_terminal && terminal::busy();
         let dpi = self.dpi();
         let sprite_px = self.sprite_px();
         let k = sprite_px / self.sheet.fh as f32;

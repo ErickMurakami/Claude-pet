@@ -75,6 +75,8 @@ pub struct Pet {
     pub dragging: bool,
     pub paused: bool,
     pub thinking: bool,
+    /// O Claude Code está trabalhando num terminal (visto por `terminal.rs`).
+    pub terminal_busy: bool,
     pub sleeping: bool,
     pub dizzy_until: f64,
     // detecção de "chacoalhar"
@@ -110,6 +112,7 @@ impl Pet {
             dragging: false,
             paused: false,
             thinking: false,
+            terminal_busy: false,
             sleeping: false,
             dizzy_until: 0.0,
             shake_last_x: x,
@@ -133,7 +136,7 @@ impl Pet {
         if self.sleeping {
             return "sleep";
         }
-        if self.thinking {
+        if self.busy() {
             // trabalhando: anda de um lado para o outro e, às vezes, para para analisar a planta
             return if self.paused || now < self.work_pause_until { "think" } else { "walk" };
         }
@@ -261,14 +264,14 @@ impl Pet {
                 self.next_tip_at = now + tip_interval();
             }
         } else if now > self.next_tip_at {
-            if self.paused || chat_open || self.thinking || self.sleeping || self.dragging {
+            if self.paused || chat_open || self.busy() || self.sleeping || self.dragging {
                 self.next_tip_at = now + 20.0;
             } else {
                 self.show_bubble(TIP_TEXT, now, 12.0, true);
             }
         }
 
-        if !self.thinking {
+        if !self.busy() {
             self.was_working = false;
         }
         if self.dragging {
@@ -282,7 +285,7 @@ impl Pet {
             self.update_chair(now, chat_open);
             return;
         }
-        if self.thinking && !self.paused && !self.sleeping && !self.is_dizzy(now) {
+        if self.busy() && !self.paused && !self.sleeping && !self.is_dizzy(now) {
             self.pace(now, dt, (min_x, max_x), speed);
             return;
         }
@@ -325,9 +328,14 @@ impl Pet {
 }
 
 impl Pet {
+    /// Ocupado: esperando o Claude do chat ou trabalhando num terminal.
+    fn busy(&self) -> bool {
+        self.thinking || self.terminal_busy
+    }
+
     /// Está trabalhando: esperando a resposta do Claude (capacete de obra + planta baixa).
     pub fn is_working(&self) -> bool {
-        self.thinking && !self.sleeping
+        self.busy() && !self.sleeping
     }
 
     /// Vai e volta procurando plantas baixas, parando de vez em quando para analisá-las.
@@ -405,7 +413,7 @@ impl Pet {
             self.set_state(State::Idle, now, 1e9);
         }
         // pensando, zonzo ou conversando: levanta
-        if self.thinking || self.is_dizzy(now) || chat_open {
+        if self.busy() || self.is_dizzy(now) || chat_open {
             self.begin_closing(now);
         }
         match self.chair {
@@ -645,6 +653,23 @@ mod tests {
         assert!(max_x - min_x > 40.0, "tem que andar de verdade");
         assert!(max_x - min_x <= 2.0 * 40.0 * WORK_SPAN_SECS + 20.0, "vai e volta perto do ponto inicial");
         p.thinking = false;
+        assert!(!p.is_working());
+    }
+
+    #[test]
+    fn terminal_ocupado_tambem_trabalha() {
+        let mut p = Pet::new(500.0, 0.0, 999.0);
+        p.terminal_busy = true;
+        assert!(p.is_working());
+        let x0 = p.x;
+        let mut t = 0.0;
+        for _ in 0..180 {
+            t += 1.0 / 60.0;
+            p.update(1.0 / 60.0, t, BOUNDS, 40.0, G, 800.0, false, || 999.0);
+        }
+        assert_ne!(p.x, x0);
+        assert!(matches!(p.anim(t), "walk" | "think"));
+        p.terminal_busy = false;
         assert!(!p.is_working());
     }
 
