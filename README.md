@@ -14,11 +14,12 @@ filho. O uso conta no limite normal da sua assinatura.
 |---|---|
 | Clique no pet ou no balão | Abre o chat (já com o print da tela, que você pode desmarcar) |
 | Arrastar | Ele fica pendurado, com as perninhas balançando, e cai de volta na barra quando você solta |
+| Trabalhando (esperando a resposta do Claude) | Ele põe um **capacete de obra** (por cima do chapéu escolhido, se houver) e anda de um lado para o outro carregando uma **planta baixa**, parando de vez em quando para analisá-la |
 | Parado, sem fazer nada | De vez em quando ele **abre uma cadeira de praia** listrada e senta nela por 12–30 s; levanta e fecha a cadeira sozinho. Pegar, chacoalhar, abrir o chat ou mandar uma pergunta também o fazem levantar |
 | Arremessar (arrastar e soltar em movimento) | Ele sai voando com a velocidade do seu gesto e **quica** nas laterais (os cantos da tela), no teto e no chão, até parar |
 | Chacoalhar (arrastar de um lado para o outro rápido) | Fica **zonzo**: olhos em espiral e estrelinhas girando |
 | Botão direito | Menu: Abrir chat · Personalizar · Dormir/Acordar · Fechar ClaudePet |
-| Personalizar (menu, bandeja ou botão 🎨 do chat) | Escolhe o **nome** do mascote e um **chapéu** (cartola, boné, chapéu de festa, coroa, gorro de Natal, chapéu de bruxo), com prévia. O nome aparece no chat e na personalidade do Claude |
+| Personalizar (menu, bandeja ou botão 🎨 do chat) | Escolhe o **nome** do mascote e um entre **21 chapéus** (cartola, boné, festa, coroa, Natal, bruxo, chef, caubói, pirata, viking, boina, palha, sombrero, policial, marinheiro, gorro de lã, auréola, chifrinhos, orelhas de gato, coroa de flores, boné de hélice), com prévia. O nome aparece no chat e na personalidade do Claude |
 | Clique enquanto dorme | Ele acorda |
 | Ícone na bandeja (Windows) | Abrir chat · Pausar · Abrir config · Recarregar config · Sair |
 
@@ -65,7 +66,7 @@ walk_speed = 40            # px/s
 scale = 3                  # tamanho na tela (32 px lógicos * scale)
 capture_default = true     # chat abre com "Enviar print da tela" marcado
 pet_name = "ClaudePet"     # nome do mascote (também editável em "Personalizar")
-hat = "none"               # none | cartola | bone | festa | coroa | natal | bruxo
+hat = "none"               # none | cartola | bone | festa | coroa | natal | bruxo | chef | cauboi | pirata | viking | boina | palha | sombrero | policial | marinheiro | gorro | aureola | chifres | gato | flores | helice
 # claude_path = "C:\\...\\claude.exe"   # Linux: "/caminho/para/claude"
 ```
 

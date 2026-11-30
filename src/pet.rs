@@ -15,6 +15,10 @@ const CHAIR_SIT_SECS: (f64, f64) = (12.0, 30.0);
 /// Chance de, ao terminar uma parada, abrir a cadeira em vez de voltar a andar.
 const CHAIR_CHANCE: f32 = 0.15;
 
+/// Trabalhando (esperando o Claude): vai e volta até esta distância (em "velocidades" = s de caminhada) do ponto inicial.
+const WORK_SPAN_SECS: f32 = 5.0;
+const WORK_SPEED_BOOST: f32 = 1.4;
+
 /// Janela (s) das amostras do arrasto usadas para medir a velocidade do arremesso.
 const THROW_WINDOW: f64 = 0.12;
 
@@ -48,6 +52,10 @@ pub struct Pet {
     /// Altura acima do chão (px físicos), > 0 quando segurado/caindo.
     pub lift: f32,
     pub chair: Chair,
+    work_origin: f32,
+    work_turn_at: f64,
+    work_pause_until: f64,
+    was_working: bool,
     chair_since: f64,
     chair_until: f64,
     /// Probabilidade de abrir a cadeira quando uma parada termina (testes forçam 1.0).
@@ -86,6 +94,10 @@ impl Pet {
             vy: 0.0,
             vx: 0.0,
             chair: Chair::None,
+            work_origin: x,
+            work_turn_at: 0.0,
+            work_pause_until: 0.0,
+            was_working: false,
             chair_since: 0.0,
             chair_until: 0.0,
             chair_chance: CHAIR_CHANCE,
@@ -122,7 +134,8 @@ impl Pet {
             return "sleep";
         }
         if self.thinking {
-            return "think";
+            // trabalhando: anda de um lado para o outro e, às vezes, para para analisar a planta
+            return if self.paused || now < self.work_pause_until { "think" } else { "walk" };
         }
         match self.state {
             State::Walk => "walk",
@@ -158,6 +171,7 @@ impl Pet {
         self.dragging = true;
         self.sleeping = false;
         self.chair = Chair::None; // pegou no colo: a cadeira some
+        self.was_working = false; // ao soltar, o vai-e-vem recomeça de onde ele cair
         self.vx = 0.0;
         self.vy = 0.0;
         self.drag_samples.clear();
@@ -254,6 +268,9 @@ impl Pet {
             }
         }
 
+        if !self.thinking {
+            self.was_working = false;
+        }
         if self.dragging {
             return;
         }
@@ -265,7 +282,11 @@ impl Pet {
             self.update_chair(now, chat_open);
             return;
         }
-        if self.thinking || self.paused || self.sleeping || self.is_dizzy(now) {
+        if self.thinking && !self.paused && !self.sleeping && !self.is_dizzy(now) {
+            self.pace(now, dt, (min_x, max_x), speed);
+            return;
+        }
+        if self.paused || self.sleeping || self.is_dizzy(now) {
             if self.state == State::Walk {
                 self.set_state(State::Idle, now, 1.0);
             }
@@ -304,6 +325,49 @@ impl Pet {
 }
 
 impl Pet {
+    /// Está trabalhando: esperando a resposta do Claude (capacete de obra + planta baixa).
+    pub fn is_working(&self) -> bool {
+        self.thinking && !self.sleeping
+    }
+
+    /// Vai e volta procurando plantas baixas, parando de vez em quando para analisá-las.
+    fn pace(&mut self, now: f64, dt: f32, (min_x, max_x): (f32, f32), speed: f32) {
+        if !self.was_working {
+            self.was_working = true;
+            self.work_origin = self.x;
+            self.work_turn_at = now + 1.0 + fastrand::f64() * 2.0;
+            self.work_pause_until = 0.0;
+            self.set_state(State::Idle, now, 1.0);
+        }
+        if now < self.work_pause_until {
+            return;
+        }
+        if now >= self.work_turn_at {
+            self.work_turn_at = now + 1.5 + fastrand::f64() * 3.0;
+            let r = fastrand::f32();
+            if r < 0.35 {
+                self.work_pause_until = now + 0.8 + fastrand::f64() * 0.9; // analisa a planta
+            } else if r < 0.7 {
+                self.dir = -self.dir;
+            }
+        }
+        let v = speed * WORK_SPEED_BOOST;
+        let span = speed * WORK_SPAN_SECS;
+        self.x += self.dir * v * dt;
+        if self.x - self.work_origin > span {
+            self.dir = -1.0;
+        } else if self.work_origin - self.x > span {
+            self.dir = 1.0;
+        }
+        if self.x < min_x {
+            self.x = min_x;
+            self.dir = 1.0;
+        } else if self.x > max_x.max(min_x) {
+            self.x = max_x.max(min_x);
+            self.dir = -1.0;
+        }
+    }
+
     #[cfg(test)]
     pub fn chair_active(&self) -> bool {
         self.chair != Chair::None
@@ -552,6 +616,36 @@ mod tests {
         step(&mut p, &mut t, 120.0, false);
         assert_eq!(p.chair, Chair::Sitting);
         assert_eq!(p.anim(t), "sleep");
+    }
+
+    #[test]
+    fn trabalhando_anda_de_um_lado_para_o_outro() {
+        let mut p = Pet::new(500.0, 0.0, 999.0);
+        p.thinking = true;
+        assert!(p.is_working());
+        let mut t = 0.0;
+        let (mut min_x, mut max_x) = (f32::MAX, f32::MIN);
+        let (mut walked, mut analyzed, mut turned) = (false, false, false);
+        let mut last_dir = p.dir;
+        for _ in 0..(60 * 60) {
+            t += 1.0 / 60.0;
+            p.update(1.0 / 60.0, t, BOUNDS, 40.0, G, 800.0, false, || 999.0);
+            min_x = min_x.min(p.x);
+            max_x = max_x.max(p.x);
+            match p.anim(t) {
+                "walk" => walked = true,
+                "think" => analyzed = true,
+                other => panic!("anim inesperada: {other}"),
+            }
+            turned |= p.dir != last_dir;
+            last_dir = p.dir;
+        }
+        assert!(walked && analyzed && turned);
+        assert!(min_x >= BOUNDS.0 && max_x <= BOUNDS.1);
+        assert!(max_x - min_x > 40.0, "tem que andar de verdade");
+        assert!(max_x - min_x <= 2.0 * 40.0 * WORK_SPAN_SECS + 20.0, "vai e volta perto do ponto inicial");
+        p.thinking = false;
+        assert!(!p.is_working());
     }
 
     const G: f32 = 2600.0;

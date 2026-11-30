@@ -10,6 +10,8 @@ pub struct Look {
     pub hat: Hat,
     /// Cadeira de praia: 0 = sem cadeira; (0, 1] = abrindo/fechando; 1 = aberta com o pet sentado.
     pub chair: f32,
+    /// Trabalhando (esperando o Claude): capacete de obra por cima do chapéu e planta baixa na mão.
+    pub working: bool,
 }
 
 /// Imagem RGBA comum (prévia na janela de personalização e testes).
@@ -108,8 +110,14 @@ pub fn draw_sprite<S: Surface>(
             s.fill_rect(sx0 + edge(x), sy0 + sink + edge(y), sx0 + edge(x + 1), sy0 + sink + edge(y + 1), p);
         }
     }
+    let mut hat_top = None;
     if look.hat != Hat::None {
-        draw_hat(s, sheet, frame, flip, k, look.hat, (sx0, sy0 + sink));
+        hat_top = draw_art(s, sheet, frame, flip, k, look.hat.art(), (sx0, sy0 + sink), None);
+    }
+    if look.working {
+        // capacete de obra: em cima do chapéu (se houver) ou direto na cabeça
+        draw_art(s, sheet, frame, flip, k, hats::HARD_HAT, (sx0, sy0 + sink), hat_top);
+        draw_blueprint(s, sheet, flip, k, (sx0, sy0));
     }
     if let Some(c) = &chair {
         c.draw(s, ChairLayer::Front);
@@ -218,16 +226,52 @@ impl ChairGeom {
     }
 }
 
-/// Chapéu sentado no topo da cabeça do quadro atual. Cada pixel da arte vale `fw/32` px do quadro
-/// (2 px num quadro de 64), o mesmo "tamanho de pixel" do mascote.
-fn draw_hat<S: Surface>(s: &mut S, sheet: &Sheet, frame: (u32, u32), flip: bool, k: f32, hat: Hat, origin: (i32, i32)) {
-    let Some((cx, top)) = sheet.head_anchor(frame) else { return };
-    let art = hat.art();
+/// Planta baixa segurada ao lado do corpo, do lado para onde ele anda.
+fn draw_blueprint<S: Surface>(s: &mut S, sheet: &Sheet, flip: bool, k: f32, origin: (i32, i32)) {
+    let (cx, ground) = sheet.chair_anchor();
+    let unit = (sheet.fw as f32 / 32.0).max(1.0);
+    let art = hats::BLUEPRINT;
+    let width = art[0].chars().count() as f32;
+    let cx = if flip { sheet.fw as i32 - 1 - cx } else { cx } as f32;
+    let side = if flip { -1.0 } else { 1.0 };
+    let left = cx + side * 9.0 * unit - width * unit / 2.0;
+    let top = ground as f32 - (8.0 + art.len() as f32) * unit;
+    let to_px = |v: f32| (v * k).round() as i32;
+    for (ry, row) in art.iter().enumerate() {
+        for (rx, ch) in row.chars().enumerate() {
+            let Some(c) = hats::color(ch) else { continue };
+            let (fx0, fy0) = (left + rx as f32 * unit, top + ry as f32 * unit);
+            s.fill_rect(
+                origin.0 + to_px(fx0),
+                origin.1 + to_px(fy0),
+                origin.0 + to_px(fx0 + unit),
+                origin.1 + to_px(fy0 + unit),
+                c,
+            );
+        }
+    }
+}
+
+/// Peça de pixel art sentada no topo da cabeça do quadro atual (ou numa base dada, em px do quadro).
+/// Cada pixel da arte vale `fw/32` px do quadro (2 px num quadro de 64), o mesmo "tamanho de pixel" do
+/// mascote. Retorna o y (px do quadro) do topo da peça, para empilhar outra por cima.
+#[allow(clippy::too_many_arguments)]
+fn draw_art<S: Surface>(
+    s: &mut S,
+    sheet: &Sheet,
+    frame: (u32, u32),
+    flip: bool,
+    k: f32,
+    art: &[&str],
+    origin: (i32, i32),
+    on_top_of: Option<f32>,
+) -> Option<f32> {
+    let (cx, top) = sheet.head_anchor(frame)?;
     let unit = (sheet.fw as f32 / 32.0).max(1.0);
     let width = art.iter().map(|r| r.chars().count()).max().unwrap_or(0) as f32;
     let cx = if flip { sheet.fw as i32 - 1 - cx } else { cx } as f32;
-    // base da arte um pouco para dentro da cabeça (o chapéu "abraça" o topo)
-    let base = top as f32 + unit;
+    // base da arte um pouco para dentro da cabeça (o chapéu "abraça" o topo); empilhado: sobre o de baixo
+    let base = on_top_of.map_or(top as f32 + unit, |t| t + unit * 1.5);
     let left = cx - width * unit / 2.0;
     let y0 = base - art.len() as f32 * unit;
     let to_px = |v: f32| (v * k).round() as i32;
@@ -244,6 +288,7 @@ fn draw_hat<S: Surface>(s: &mut S, sheet: &Sheet, frame: (u32, u32), flip: bool,
             );
         }
     }
+    Some(y0)
 }
 
 /// Onde o balão ficou (caixa e origem do texto), para a plataforma escrever o texto.
@@ -396,11 +441,39 @@ mod tests {
             for (row, hat) in [Hat::None, Hat::Coroa].iter().enumerate() {
                 let mut cell = Raster::new(cw, ch);
                 let frame = sheet.frame_origin("idle", 0.0);
-                draw_sprite(&mut cell, &sheet, frame, false, K, &Look { hat: *hat, chair: *open });
+                draw_sprite(&mut cell, &sheet, frame, false, K, &Look { hat: *hat, chair: *open, working: false });
                 for y in 0..ch {
                     for x in 0..cw {
                         let i = ((y * cw + x) * 4) as usize;
                         img.put(col as i32 * cw + x, row as i32 * ch + y, [cell.rgba[i], cell.rgba[i + 1], cell.rgba[i + 2], cell.rgba[i + 3]]);
+                    }
+                }
+            }
+        }
+        image::RgbaImage::from_raw(img.w as u32, img.h as u32, img.rgba).unwrap().save(out).unwrap();
+    }
+
+    /// Todos os chapéus parados (linhas 1–2) e trabalhando, andando (linhas 3–4):
+    /// `CLAUDEPET_DUMP=/tmp/todos.png cargo test gerar_previa_de_todos -- --ignored`
+    #[test]
+    #[ignore]
+    fn gerar_previa_de_todos() {
+        let Some(out) = std::env::var_os("CLAUDEPET_DUMP") else { return };
+        let sheet = Sheet::load();
+        const K: f32 = 2.0;
+        let (cw, ch) = ((sheet.fw as f32 * K) as i32 + 8, (sheet.fh as f32 * K) as i32 + 30);
+        let per_row = 11;
+        let mut img = Raster::new(cw * per_row as i32, ch * 4);
+        for working in [false, true] {
+            for (i, hat) in hats::ALL.iter().enumerate() {
+                let mut cell = Raster::new(cw, ch);
+                let frame = sheet.frame_origin(if working { "walk" } else { "idle" }, 0.1);
+                draw_sprite(&mut cell, &sheet, frame, false, K, &Look { hat: *hat, chair: 0.0, working });
+                let (col, row) = ((i % per_row) as i32, (i / per_row) as i32 + if working { 2 } else { 0 });
+                for y in 0..ch {
+                    for x in 0..cw {
+                        let j = ((y * cw + x) * 4) as usize;
+                        img.put(col * cw + x, row * ch + y, [cell.rgba[j], cell.rgba[j + 1], cell.rgba[j + 2], cell.rgba[j + 3]]);
                     }
                 }
             }

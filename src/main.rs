@@ -41,7 +41,7 @@ const FOOT_PAD_FRAC: f32 = 1.0 / 16.0;
 const GRAVITY: f32 = 2600.0;
 const CHAT_SIZE: [f32; 2] = [380.0, 520.0];
 const HOST_TITLE: &str = "ClaudePet Host";
-const CUSTOMIZE_SIZE: [f32; 2] = [360.0, 470.0];
+const CUSTOMIZE_SIZE: [f32; 2] = [380.0, 560.0];
 
 /// Janela "Personalizar": edição do nome e do chapéu antes de salvar.
 struct Customize {
@@ -430,7 +430,7 @@ impl PetApp {
             .bubble
             .as_ref()
             .map(|b| BubbleSpec { text: &b.text, tip: b.tip });
-        let look = Look { hat: self.cfg.hat, chair: self.pet.chair_openness(now) };
+        let look = Look { hat: self.cfg.hat, chair: self.pet.chair_openness(now), working: self.pet.is_working() };
         pw.render(&self.sheet, frame, self.pet.dir < 0.0, k, win_w, win_h, left, top, bubble, &look, dpi);
         if now - self.last_topmost > 3.0 {
             self.last_topmost = now;
@@ -512,7 +512,7 @@ impl PetApp {
         let (fw, fh) = (self.sheet.fw as f32, self.sheet.fh as f32);
         let mut r = gfx::Raster::new((fw * K) as i32 + 20, (fh * K) as i32 + 60);
         let frame = self.sheet.frame_origin("idle", 0.0);
-        gfx::draw_sprite(&mut r, &self.sheet, frame, false, K, &Look { hat, chair: 0.0 });
+        gfx::draw_sprite(&mut r, &self.sheet, frame, false, K, &Look { hat, chair: 0.0, working: false });
         egui::ColorImage::from_rgba_unmultiplied([r.w as usize, r.h as usize], &r.rgba)
     }
 
@@ -557,10 +557,12 @@ impl PetApp {
                 }
                 ui.add_space(8.0);
                 ui.label("Chapéu");
-                ui.horizontal_wrapped(|ui| {
-                    for h in hats::ALL {
-                        ui.selectable_value(&mut st.hat, h, h.label());
-                    }
+                egui::ScrollArea::vertical().max_height(230.0).show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        for h in hats::ALL {
+                            ui.selectable_value(&mut st.hat, h, h.label());
+                        }
+                    });
                 });
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {

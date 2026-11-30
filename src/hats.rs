@@ -13,9 +13,47 @@ pub enum Hat {
     Coroa,
     Natal,
     Bruxo,
+    Chef,
+    Cauboi,
+    Pirata,
+    Viking,
+    Boina,
+    Palha,
+    Sombrero,
+    Policial,
+    Marinheiro,
+    Gorro,
+    Aureola,
+    Chifres,
+    Gato,
+    Flores,
+    Helice,
 }
 
-pub const ALL: [Hat; 7] = [Hat::None, Hat::Cartola, Hat::Bone, Hat::Festa, Hat::Coroa, Hat::Natal, Hat::Bruxo];
+pub const ALL: [Hat; 22] = [
+    Hat::None,
+    Hat::Cartola,
+    Hat::Bone,
+    Hat::Festa,
+    Hat::Coroa,
+    Hat::Natal,
+    Hat::Bruxo,
+    Hat::Chef,
+    Hat::Cauboi,
+    Hat::Pirata,
+    Hat::Viking,
+    Hat::Boina,
+    Hat::Palha,
+    Hat::Sombrero,
+    Hat::Policial,
+    Hat::Marinheiro,
+    Hat::Gorro,
+    Hat::Aureola,
+    Hat::Chifres,
+    Hat::Gato,
+    Hat::Flores,
+    Hat::Helice,
+];
 
 impl Hat {
     pub fn label(self) -> &'static str {
@@ -27,6 +65,21 @@ impl Hat {
             Hat::Coroa => "Coroa",
             Hat::Natal => "Gorro de Natal",
             Hat::Bruxo => "Chapéu de bruxo",
+            Hat::Chef => "Chef",
+            Hat::Cauboi => "Caubói",
+            Hat::Pirata => "Pirata",
+            Hat::Viking => "Viking",
+            Hat::Boina => "Boina",
+            Hat::Palha => "Chapéu de palha",
+            Hat::Sombrero => "Sombrero",
+            Hat::Policial => "Policial",
+            Hat::Marinheiro => "Marinheiro",
+            Hat::Gorro => "Gorro de lã",
+            Hat::Aureola => "Auréola",
+            Hat::Chifres => "Chifrinhos",
+            Hat::Gato => "Orelhas de gato",
+            Hat::Flores => "Coroa de flores",
+            Hat::Helice => "Boné de hélice",
         }
     }
 
@@ -96,6 +149,126 @@ impl Hat {
                 "..BBBBBBBBBB",
                 "DDDDDDDDDDDDDD",
             ],
+            Hat::Chef => &[
+                "...WWW.WWW...",
+                "..WWWWWWWWW..",
+                ".WWWWWWWWWWW.",
+                ".WWWWWWWWWWW.",
+                "..WWWWWWWWW..",
+                "..WgWWWWWgW..",
+                "..WWWWWWWWW..",
+                "..ggggggggg..",
+            ],
+            Hat::Cauboi => &[
+                "....NNNNNN....",
+                "...NNNNNNNN...",
+                "...NNNNNNNN...",
+                "...nnnnnnnn...",
+                "NN..NNNNNN..NN",
+                ".NNNNNNNNNNNN.",
+                "..NNNNNNNNNN..",
+            ],
+            Hat::Pirata => &[
+                ".....DDDD.....",
+                "...DDDDDDDD...",
+                "..DDWDDDDWDD..",
+                ".DDDWWDDWWDDD.",
+                "DDDDDWWWWDDDDD",
+                "DDDDDDWWDDDDDD",
+                "YDDDDDDDDDDDDY",
+            ],
+            Hat::Viking => &[
+                "W............W",
+                "WW..GGGGGG..WW",
+                ".W.GGLGGGGG.W.",
+                ".WGGGGGGGGGGW.",
+                "..GGGGGGGGGG..",
+                "..NNNNNNNNNN..",
+            ],
+            Hat::Boina => &[
+                ".....R.......",
+                "...RRRRRRR...",
+                ".RRRRRRRRRRR.",
+                "RRRRRRRRRRRR.",
+                ".rrrrrrrrrr..",
+            ],
+            Hat::Palha => &[
+                "....TTTTTT....",
+                "...TTTTTTTT...",
+                "...RRRRRRRR...",
+                "...TTTTTTTT...",
+                "TTTTTTTTTTTTTT",
+                ".tttttttttttt.",
+            ],
+            Hat::Sombrero => &[
+                ".......Y.......",
+                "......AAA......",
+                ".....AAAAA.....",
+                ".....ARARA.....",
+                "....AAAAAAA....",
+                "YAAAAAAAAAAAAAY",
+                "RtttttttttttttR",
+            ],
+            Hat::Policial => &[
+                "...ZZZZZZZZZZ...",
+                "..ZZZZYYZZZZZZ..",
+                "..ZZZZYYZZZZZZ..",
+                "..ZZZZZZZZZZZZ..",
+                "..DDDDDDDDDDDD..",
+                "...DDDDDDDDDD...",
+            ],
+            Hat::Marinheiro => &[
+                "..WWWWWWWWWW..",
+                ".WWWWWWWWWWWW.",
+                ".WZZZZZZZZZZW.",
+                "WWWWWWWWWWWWWW",
+                "..ZZZZZZZZZZ..",
+            ],
+            Hat::Gorro => &[
+                ".......WW.....",
+                "......WWWW....",
+                "....KKKKKKK...",
+                "...KKKKKKKKK..",
+                "..KKKKKKKKKKK.",
+                "..KKKKKKKKKKK.",
+                "..WWWWWWWWWWW.",
+                "..WwWwWwWwWwW.",
+            ],
+            Hat::Aureola => &[
+                "...YYYYYYYY...",
+                "..Y........Y..",
+                "...YYYYYYYY...",
+                "..............",
+            ],
+            Hat::Chifres => &[
+                "R..........R",
+                "RR........RR",
+                "RR........RR",
+                ".RR......RR.",
+                "..RR....RR..",
+            ],
+            Hat::Gato => &[
+                "..G........G..",
+                ".GGG......GGG.",
+                ".GKG......GKG.",
+                "GGKGG....GGKGG",
+                "GGGGGGGGGGGGGG",
+            ],
+            Hat::Flores => &[
+                ".K..W..K..W.K.",
+                "KYK.WYW.KYK.WYW",
+                ".K..W..K..W.K.",
+                "EEEEEEEEEEEEEE",
+            ],
+            Hat::Helice => &[
+                "..WWWWWWWWWW..",
+                "......DD......",
+                "..BBBBBBBBBB..",
+                ".BBBBBRRBBBBB.",
+                "BBBBBBBBBBBBB.",
+                "bbbbbbbbbbbbbb",
+                "..........VVVV",
+            ],
         }
     }
 }
@@ -113,9 +286,42 @@ pub fn color(ch: char) -> Option<[u8; 4]> {
         'O' => [0xC8, 0x8E, 0x14, 255], // dourado escuro
         'P' => [0xB0, 0x5C, 0xD6, 255], // roxo
         'W' => [0xFA, 0xFA, 0xFA, 255], // branco
+        'g' => [0xC9, 0xC9, 0xD2, 255], // cinza claro
+        'G' => [0x8A, 0x8D, 0x99, 255], // cinza
+        'w' => [0xE3, 0xE6, 0xEE, 255], // branco sujo (lã)
+        'N' => [0x8B, 0x5A, 0x2B, 255], // marrom
+        'n' => [0x63, 0x3E, 0x1E, 255], // marrom escuro
+        'T' => [0xE2, 0xC0, 0x7A, 255], // palha
+        't' => [0xB8, 0x95, 0x55, 255], // palha escura
+        'A' => [0xE0, 0x8A, 0x2E, 255], // laranja
+        'r' => [0x8E, 0x2A, 0x22, 255], // vermelho escuro
+        'Z' => [0x24, 0x3B, 0x73, 255], // marinho
+        'K' => [0xEE, 0x7F, 0xA8, 255], // rosa
+        'E' => [0x4C, 0xA5, 0x4B, 255], // verde
+        'y' => [0xFF, 0xE0, 0x66, 255], // amarelo claro
         _ => return None,
     })
 }
+
+/// Capacete de obra amarelo: vai por cima do chapéu escolhido enquanto o pet "trabalha" (esperando o Claude).
+pub const HARD_HAT: &[&str] = &[
+    ".....YY.....",
+    "...YYYYYY...",
+    "..YYyYYYYY..",
+    ".YYyYYYYYYY.",
+    ".YYYYYYYYYY.",
+    "OOOOOOOOOOOO",
+];
+
+/// Planta baixa que ele carrega enquanto trabalha (azul com linhas brancas).
+pub const BLUEPRINT: &[&str] = &[
+    "BBBBBBBBB",
+    "BWWWWBWWB",
+    "BWBBWBWBB",
+    "BWBBWWWWB",
+    "BWWWWBBWB",
+    "BBBBBBBBB",
+];
 
 #[cfg(test)]
 mod tests {
@@ -123,10 +329,10 @@ mod tests {
 
     #[test]
     fn toda_arte_usa_so_cores_conhecidas() {
-        for h in ALL {
-            for row in h.art() {
+        for art in ALL.iter().map(|h| h.art()).chain([HARD_HAT, BLUEPRINT]) {
+            for row in art {
                 for ch in row.chars() {
-                    assert!(ch == '.' || color(ch).is_some(), "{h:?}: caractere '{ch}' sem cor");
+                    assert!(ch == '.' || color(ch).is_some(), "caractere '{ch}' sem cor");
                 }
             }
         }
