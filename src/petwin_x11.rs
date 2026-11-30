@@ -27,7 +27,7 @@ struct ContentKey {
     k: u32,
     size: (i32, i32),
     bubble: Option<(String, bool)>,
-    look: (crate::hats::Hat, Option<crate::easter::Egg>, bool, u32, bool, i32),
+    look: gfx::VisualKey,
     dpi: u32,
 }
 

@@ -59,7 +59,19 @@ O crachá fica no canto de baixo do corpo, do lado oposto ao da planta baixa, e 
 
 ---
 
-Para desligar tudo isso: `easter_eggs = false` no `config.toml`.
+## Cooking
+
+Este não depende do nome. Às vezes, quando o pet começa a trabalhar (esperando o Claude, no chat ou num terminal),
+ele não pega o capacete e a planta: aparece um balão **"Cooking…"**, ele troca o capacete por um **chapéu de cozinheiro**
+e anda de um lado para o outro com uma **frigideira pegando fogo**. A chance é de 15% a cada vez que ele começa a
+trabalhar e é sorteada de novo a cada 45–90 s de trabalho, então ele pode mudar de ideia no meio. Por cima de um chapéu
+escolhido, o chapéu de cozinheiro se equilibra como o capacete (inclinado em chapéus duros).
+
+![Cooking](img/cooking.png)
+
+---
+
+Para desligar tudo isso (inclusive o cooking): `easter_eggs = false` no `config.toml`.
 Os nomes e desenhos ficam em [`src/easter.rs`](../../src/easter.rs); para adicionar um novo, inclua o apelido em `ALIASES`
 e o crachá (pixel art de até 5 linhas) em `Egg::badge`.
 

@@ -18,16 +18,27 @@ pub struct Look {
     pub airborne: bool,
     /// Easter egg do nome (crachá no peito, óculos, capacete azul).
     pub egg: Option<Egg>,
+    /// Trabalhando "cozinhando": chapéu de cozinheiro e frigideira pegando fogo no lugar do capacete e da planta.
+    pub cooking: bool,
 }
 
+/// Chave do que está desenhado (ver `Look::visual_key`).
+pub type VisualKey = (Hat, Option<Egg>, bool, u32, bool, i32, u8);
+
 impl Look {
+    /// Qual dos dois quadros da chama (8 por segundo).
+    fn flame_frame(&self) -> usize {
+        ((self.time * 8.0) as i32).rem_euclid(2) as usize
+    }
+
     /// Tudo no visual que muda o desenho (o relógio só conta quando anima a hélice ou a auréola).
     /// Duas `Look` com a mesma chave desenham exatamente a mesma imagem.
     #[cfg_attr(windows, allow(dead_code))]
-    pub fn visual_key(&self) -> (Hat, Option<Egg>, bool, u32, bool, i32) {
+    pub fn visual_key(&self) -> VisualKey {
         let spin = self.hat.art_at(self.time, self.airborne).as_ptr() != self.hat.art().as_ptr();
         let bob = (self.hat.bob(self.time) * 8.0).round() as i32;
-        (self.hat, self.egg, self.working, self.chair.to_bits(), spin, bob)
+        let flame = if self.working && self.cooking { 1 + self.flame_frame() as u8 } else { 0 };
+        (self.hat, self.egg, self.working, self.chair.to_bits(), spin, bob, flame)
     }
 }
 
@@ -138,7 +149,14 @@ pub fn draw_sprite<S: Surface>(
     }
     if look.working {
         let origin = (sx0, sy0 + sink);
-        let helmet = if look.egg.is_some_and(Egg::blue_hard_hat) { easter::HARD_HAT_BLUE } else { hats::HARD_HAT };
+        // na hora de cozinhar: chapéu de cozinheiro no lugar do capacete e frigideira no lugar da planta
+        let helmet = if look.cooking {
+            Hat::Chef.art()
+        } else if look.egg.is_some_and(Egg::blue_hard_hat) {
+            easter::HARD_HAT_BLUE
+        } else {
+            hats::HARD_HAT
+        };
         match (hat_box, look.hat.hard_hat_tilt()) {
             // chapéu duro: o capacete fica equilibrado na quina e inclinado
             (Some(b), Some(deg)) => draw_art_rotated(s, helmet, origin, k, &b, deg),
@@ -147,7 +165,11 @@ pub fn draw_sprite<S: Surface>(
                 draw_art(s, sheet, frame, flip, k, helmet, origin, hat_box.map(|b| b.top), 0.0);
             }
         }
-        draw_blueprint(s, sheet, flip, k, (sx0, sy0));
+        if look.cooking {
+            draw_held(s, sheet, flip, k, (sx0, sy0), hats::FRYING_PAN[look.flame_frame()], 10.0, 7.0);
+        } else {
+            draw_held(s, sheet, flip, k, (sx0, sy0), hats::BLUEPRINT, 9.0, 8.0);
+        }
     }
     if let Some(c) = &chair {
         c.draw(s, ChairLayer::Front);
@@ -381,16 +403,17 @@ fn draw_art_rotated<S: Surface>(s: &mut S, art: &[&str], origin: (i32, i32), k: 
     }
 }
 
-/// Planta baixa segurada ao lado do corpo, do lado para onde ele anda.
-fn draw_blueprint<S: Surface>(s: &mut S, sheet: &Sheet, flip: bool, k: f32, origin: (i32, i32)) {
+/// Objeto segurado ao lado do corpo, do lado para onde ele anda (planta baixa, frigideira).
+/// `dx`: centro da peça a partir do centro do corpo; `lift`: altura da base acima do chão (px da arte).
+#[allow(clippy::too_many_arguments)]
+fn draw_held<S: Surface>(s: &mut S, sheet: &Sheet, flip: bool, k: f32, origin: (i32, i32), art: &[&str], dx: f32, lift: f32) {
     let (cx, ground) = sheet.chair_anchor();
     let unit = (sheet.fw as f32 / 32.0).max(1.0);
-    let art = hats::BLUEPRINT;
     let width = art[0].chars().count() as f32;
     let cx = if flip { sheet.fw as i32 - 1 - cx } else { cx } as f32;
     let side = if flip { -1.0 } else { 1.0 };
-    let left = cx + side * 9.0 * unit - width * unit / 2.0;
-    let top = ground as f32 - (8.0 + art.len() as f32) * unit;
+    let left = cx + side * dx * unit - width * unit / 2.0;
+    let top = ground as f32 - (lift + art.len() as f32) * unit;
     let to_px = |v: f32| (v * k).round() as i32;
     for (ry, row) in art.iter().enumerate() {
         for (rx, ch) in row.chars().enumerate() {
@@ -686,6 +709,10 @@ mod tests {
         }
         for hat in [Hat::None, Hat::Coroa, Hat::Cartola, Hat::Festa, Hat::Boina] {
             save(format!("work_{hat:?}.png").to_lowercase(), "walk", false, Look { hat, working: true, ..Look::default() });
+        }
+        for (hat, t) in [(Hat::None, 0.0), (Hat::None, 0.13), (Hat::Coroa, 0.0), (Hat::Festa, 0.13)] {
+            let name = format!("cook_{hat:?}_{}.png", (t * 100.0) as i32).to_lowercase();
+            save(name, "walk", false, Look { hat, working: true, cooking: true, time: t, ..Look::default() });
         }
         let eggs = [Egg::Bob, Egg::Codex, Egg::Grok, Egg::Gemini, Egg::ChatGpt, Egg::Copilot, Egg::Claude, Egg::Cursor, Egg::Perplexity, Egg::DeepSeek];
         for egg in eggs {

@@ -79,6 +79,7 @@ struct PetApp {
     /// Posição (px físicos do cursor) do menu de contexto aberto (Linux).
     menu_pos: Option<Pos2>,
     menu_focused: bool,
+    was_cooking: bool,
     customize: Option<Customize>,
     /// Miniaturas dos chapéus (criadas na primeira vez que a janela Personalizar abre).
     hat_thumbs: Vec<(Hat, Option<egui::TextureHandle>)>,
@@ -134,6 +135,7 @@ impl PetApp {
             chat_excluded: false,
             menu_pos: None,
             menu_focused: false,
+            was_cooking: false,
             customize: None,
             hat_thumbs: Vec::new(),
             chat_pos: pos2(100.0, 100.0),
@@ -402,6 +404,12 @@ impl PetApp {
         self.poll_background(ctx, now);
 
         self.pet.terminal_busy = self.cfg.watch_terminal && terminal::busy();
+        self.pet.cook_chance = if self.cfg.easter_eggs { 0.15 } else { 0.0 };
+        let cooking = self.pet.is_cooking();
+        if cooking && !self.was_cooking {
+            self.pet.show_bubble("Cooking…", now, 3.0, false);
+        }
+        self.was_cooking = cooking;
         self.pet.fall_cap = self.cfg.hat.fall_cap().map(|f| f * GRAVITY * self.dpi());
         let dpi = self.dpi();
         let sprite_px = self.sprite_px();
@@ -447,6 +455,7 @@ impl PetApp {
             time: now as f32,
             airborne: self.pet.lift > 0.0,
             egg,
+            cooking: self.pet.is_cooking(),
         };
         pw.render(&self.sheet, frame, self.pet.dir < 0.0, k, win_w, win_h, left, top, bubble, &look, dpi);
         if now - self.last_topmost > 3.0 {

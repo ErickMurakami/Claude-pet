@@ -373,16 +373,40 @@ pub const BLUEPRINT: &[&str] = &[
     "BBBBBBBBB",
 ];
 
+/// Frigideira pegando fogo (dois quadros de chama), segurada de lado: o cabo fica junto do corpo.
+pub const FRYING_PAN: [&[&str]; 2] = [
+    &[
+        "......R..R..",
+        ".....RAR.RA.",
+        ".....RAARAAR",
+        "......AYAYA.",
+        ".....AYYYYYA",
+        ".....AAYYYAA",
+        "kkkkkGGGGGGG",
+        ".....DggGGG.",
+    ],
+    &[
+        ".......R.R..",
+        "......RA.RAR",
+        ".....RARAARA",
+        ".....AYAYAYA",
+        "......YYYYY.",
+        ".....AAYYYA.",
+        "kkkkkGGGGGGG",
+        ".....DggGGG.",
+    ],
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn toda_arte_usa_so_cores_conhecidas() {
-        for art in ALL.iter().map(|h| h.art()).chain([HARD_HAT, BLUEPRINT]) {
+        for art in ALL.iter().map(|h| h.art()).chain([HARD_HAT, BLUEPRINT, FRYING_PAN[0], FRYING_PAN[1]]) {
             for row in art {
                 for ch in row.chars() {
-                    assert!(ch == '.' || color(ch).is_some(), "caractere '{ch}' sem cor");
+                    assert!(ch == '.' || crate::easter::color(ch).is_some(), "caractere '{ch}' sem cor");
                 }
             }
         }

@@ -19,6 +19,9 @@ const CHAIR_CHANCE: f32 = 0.15;
 const WORK_SPAN_SECS: f32 = 5.0;
 const WORK_SPEED_BOOST: f32 = 1.4;
 
+/// Chance de, ao começar a trabalhar (e a cada ~1 min depois), ele "cozinhar" em vez de construir.
+const COOK_CHANCE: f32 = 0.15;
+
 /// Janela (s) das amostras do arrasto usadas para medir a velocidade do arremesso.
 const THROW_WINDOW: f64 = 0.12;
 
@@ -52,6 +55,10 @@ pub struct Pet {
     /// Altura acima do chão (px físicos), > 0 quando segurado/caindo.
     pub lift: f32,
     pub chair: Chair,
+    /// Chance de cozinhar ao trabalhar (0 desliga; vem do config "easter_eggs").
+    pub cook_chance: f32,
+    cooking: bool,
+    cook_reroll_at: f64,
     /// Velocidade máxima de queda (px/s) imposta pelo chapéu (hélice, auréola); `None` = normal.
     pub fall_cap: Option<f32>,
     work_origin: f32,
@@ -98,6 +105,9 @@ impl Pet {
             vy: 0.0,
             vx: 0.0,
             chair: Chair::None,
+            cook_chance: COOK_CHANCE,
+            cooking: false,
+            cook_reroll_at: 0.0,
             fall_cap: None,
             work_origin: x,
             work_turn_at: 0.0,
@@ -276,6 +286,7 @@ impl Pet {
 
         if !self.busy() {
             self.was_working = false;
+            self.cooking = false;
         }
         if self.dragging {
             return;
@@ -358,6 +369,11 @@ impl Pet {
         self.busy() && !self.sleeping
     }
 
+    /// Trabalhando "cozinhando" (chapéu de cozinheiro e frigideira em chamas).
+    pub fn is_cooking(&self) -> bool {
+        self.is_working() && self.cooking
+    }
+
     /// Vai e volta procurando plantas baixas, parando de vez em quando para analisá-las.
     fn pace(&mut self, now: f64, dt: f32, (min_x, max_x): (f32, f32), speed: f32) {
         if !self.was_working {
@@ -365,7 +381,14 @@ impl Pet {
             self.work_origin = self.x;
             self.work_turn_at = now + 1.0 + fastrand::f64() * 2.0;
             self.work_pause_until = 0.0;
+            self.cooking = fastrand::f32() < self.cook_chance;
+            self.cook_reroll_at = now + 45.0 + fastrand::f64() * 45.0;
             self.set_state(State::Idle, now, 1.0);
+        }
+        if now >= self.cook_reroll_at {
+            // de vez em quando ele muda de ideia: vira cozinheiro ou volta para a obra
+            self.cooking = fastrand::f32() < self.cook_chance;
+            self.cook_reroll_at = now + 45.0 + fastrand::f64() * 45.0;
         }
         if now < self.work_pause_until {
             return;
@@ -690,6 +713,22 @@ mod tests {
         assert!(max_x - min_x <= 2.0 * 40.0 * WORK_SPAN_SECS + 20.0, "vai e volta perto do ponto inicial");
         p.thinking = false;
         assert!(!p.is_working());
+    }
+
+    #[test]
+    fn as_vezes_cozinha_em_vez_de_construir() {
+        let mut p = Pet::new(500.0, 0.0, 999.0);
+        p.cook_chance = 1.0;
+        p.thinking = true;
+        p.update(1.0 / 60.0, 1.0, BOUNDS, 40.0, G, 800.0, false, || 999.0);
+        assert!(p.is_cooking());
+        p.thinking = false;
+        p.update(1.0 / 60.0, 2.0, BOUNDS, 40.0, G, 800.0, false, || 999.0);
+        assert!(!p.is_cooking(), "parou de trabalhar: guarda a frigideira");
+        p.cook_chance = 0.0;
+        p.thinking = true;
+        p.update(1.0 / 60.0, 3.0, BOUNDS, 40.0, G, 800.0, false, || 999.0);
+        assert!(p.is_working() && !p.is_cooking());
     }
 
     #[test]
