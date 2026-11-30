@@ -65,7 +65,8 @@ impl Egg {
     pub fn badge(self) -> Option<&'static [&'static str]> {
         Some(match self {
             // código no peito, em azul IBM
-            Egg::Bob => &[".IIIII.", "IIWIWII", "IWIWIWI", "IIWIWII", ".IIIII."],
+            // placa de código no peito (centralizada), como o robô do IBM Bob
+            Egg::Bob => &[".IIIIIII.", "IIWIIWWII", "IWIIWIIWI", "IIWWIIWII", ".IIIIIII."],
             // prompt de terminal
             Egg::Codex => &[".kkkkk.", "kWkkkkk", "kkWkkkk", "kWkWWWk", ".kkkkk."],
             // círculo preto cortado por uma barra
@@ -81,9 +82,23 @@ impl Egg {
         })
     }
 
+    /// Crachá centralizado no peito (como placa/tela) em vez de preso no canto.
+    pub fn badge_centered(self) -> bool {
+        self == Egg::Bob
+    }
+
+    /// O Bob é o mascote do IBM Bob fundido ao caranguejo: capacete azul sempre na cabeça e pés azuis.
+    pub fn robot(self) -> bool {
+        self == Egg::Bob
+    }
+
     /// Altura (px da arte) da base do crachá acima do chão.
     pub fn badge_lift(self) -> f32 {
-        if self == Egg::Grok { 4.5 } else { 5.5 }
+        match self {
+            Egg::Grok => 4.5,
+            Egg::Bob => 5.0,
+            _ => 5.5,
+        }
     }
 
     /// O DeepSeek vira uma baleia: corpo azul, barriga clara, rabo e perninhas curtas.
@@ -211,6 +226,12 @@ mod tests {
         }
         assert!(Egg::Bob.work_hat().is_some() && Egg::Codex.work_hat().is_some() && Egg::Grok.work_hat().is_some());
         assert!(Egg::Gemini.work_hat().is_none());
+    }
+
+    #[test]
+    fn bob_e_o_robo_do_ibm_fundido_ao_caranguejo() {
+        assert!(Egg::Bob.robot() && Egg::Bob.badge_centered());
+        assert!(!Egg::Codex.robot());
     }
 
     #[test]

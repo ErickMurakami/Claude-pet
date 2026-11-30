@@ -11,7 +11,7 @@ Vale maiúscula/minúscula, acento, espaço e hífen. Vale também o nome dentro
 
 | Nome | Também vale | O que ganha |
 |---|---|---|
-| **Bob** | `IBM Bob` | Crachá azul com código (`</>`) no corpo e, quando está trabalhando, **capacete de obra azul** em vez do amarelo. É uma referência ao mascote do IBM Bob, um robozinho com capacete azul e código no peito. Também fala "Pronto para construir alguma coisa?" na saudação do chat. |
+| **Bob** | `IBM Bob` | Vira o **mascote do IBM Bob fundido ao caranguejo**: o robozinho tem capacete de obra azul, olhos grandes, pés azuis e código no peito, então o pet usa **capacete azul o tempo todo**, **pés azuis** e uma **placa de código** (`</>`) no peito. Ao trabalhar não troca de capacete (já está de capacete) e, ao cozinhar, o chapéu de cozinheiro vai por cima dele. Também fala "Pronto para construir alguma coisa?" na saudação do chat. |
 | **Codex** | | Crachá escuro com o prompt de terminal (`>_`) e **capacete de obra preto** ao trabalhar. |
 | **Grok** | | Crachá grande: um disco preto cortado por uma barra, como o símbolo do Grok. Ao trabalhar, o **capacete vira a própria logo do Grok** na cabeça. |
 | **Gemini** | | Crachá com a estrelinha de quatro pontas em azul e roxo. |

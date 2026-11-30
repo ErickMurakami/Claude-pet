@@ -117,6 +117,7 @@ pub fn draw_sprite<S: Surface>(
         0
     };
     let whale = look.egg.is_some_and(Egg::whale);
+    let robot = look.egg.is_some_and(Egg::robot);
     // baleia: as perninhas encurtam (o corpo desce e o que passa do chão é cortado)
     let sink = if whale {
         let unit = (sheet.fw as f32 / 32.0).max(1.0);
@@ -149,6 +150,8 @@ pub fn draw_sprite<S: Surface>(
             }
             if whale {
                 p = whale_tint(p);
+            } else if robot && sy_frame_is_leg(y, sheet) {
+                p = tint(p, [0x0F, 0x62, 0xFE]);
             }
             s.fill_rect(sx0 + edge(x), sy0 + sink + edge(y), sx0 + edge(x + 1), sy0 + sink + edge(y + 1), p);
         }
@@ -162,34 +165,27 @@ pub fn draw_sprite<S: Surface>(
         let dy = look.hat.bob(look.time) * (sheet.fw as f32 / 32.0).max(1.0);
         hat_box = draw_art(s, sheet, frame, flip, k, art, (sx0, sy0 + sink), None, dy);
     }
+    // Pilha de chapéus, de baixo para cima: o escolhido; o capacete do Bob (sempre, ele é o robô do IBM
+    // Bob); ao trabalhar, o capacete (ou a peça do easter egg: preto, logo do Grok); e, ao cozinhar, o de
+    // cozinheiro. Sem peça de easter egg, o cozinheiro ocupa o lugar do capacete.
+    let origin = (sx0, sy0 + sink);
+    let special = look.egg.and_then(Egg::work_hat);
+    let mut pieces: Vec<&[&str]> = Vec::new();
+    if robot {
+        pieces.push(easter::HARD_HAT_BLUE);
+    }
     if look.working {
-        let origin = (sx0, sy0 + sink);
-        // Pilha de chapéus, de baixo para cima: o escolhido, o de trabalho (capacete; ou o do easter egg:
-        // azul, preto, logo do Grok) e, na hora de cozinhar, o de cozinheiro. Sem peça de easter egg, o
-        // cozinheiro ocupa o lugar do capacete.
-        let special = look.egg.and_then(Egg::work_hat);
-        let mut pieces: Vec<&[&str]> = Vec::new();
         if look.cooking {
-            pieces.extend(special);
+            if !robot {
+                pieces.extend(special);
+            }
             pieces.push(Hat::Chef.art());
-        } else {
+        } else if !robot {
             pieces.push(special.unwrap_or(hats::HARD_HAT));
         }
-        let (mut below, mut tilt) = (hat_box, look.hat.hard_hat_tilt());
-        for art in pieces {
-            match (below, tilt) {
-                // base dura: a peça fica equilibrada na quina e inclinada; a próxima compensa um pouco
-                (Some(b), Some(deg)) => {
-                    below = Some(draw_art_rotated(s, art, origin, k, &b, deg));
-                    tilt = Some(-deg * 0.5);
-                }
-                // senão: empilha reto sobre o de baixo (ou direto na cabeça)
-                _ => {
-                    below = draw_art(s, sheet, frame, flip, k, art, origin, below.map(|b| b.top), 0.0);
-                    tilt = None;
-                }
-            }
-        }
+    }
+    draw_stack(s, sheet, frame, flip, k, origin, hat_box, look.hat.hard_hat_tilt(), &pieces);
+    if look.working {
         if look.cooking {
             draw_held(s, sheet, flip, k, (sx0, sy0), hats::FRYING_PAN[look.flame_frame()], 10.0, 7.0);
         } else {
@@ -335,6 +331,47 @@ fn fill_frame_rect<S: Surface>(
     s.fill_rect(a, b, (origin.0 + px(x1)).max(a + 1), (origin.1 + px(y1)).max(b + 1), c);
 }
 
+/// Empilha as peças sobre o chapéu escolhido (`below`): em base dura a peça fica equilibrada na quina,
+/// inclinada, e a próxima compensa um pouco; senão empilha reto (ou direto na cabeça).
+#[allow(clippy::too_many_arguments)]
+fn draw_stack<S: Surface>(
+    s: &mut S,
+    sheet: &Sheet,
+    frame: (u32, u32),
+    flip: bool,
+    k: f32,
+    origin: (i32, i32),
+    mut below: Option<ArtBox>,
+    mut tilt: Option<f32>,
+    pieces: &[&[&str]],
+) {
+    for art in pieces {
+        match (below, tilt) {
+            (Some(b), Some(deg)) => {
+                below = Some(draw_art_rotated(s, art, origin, k, &b, deg));
+                tilt = Some(-deg * 0.5);
+            }
+            _ => {
+                below = draw_art(s, sheet, frame, flip, k, art, origin, below.map(|b| b.top), 0.0);
+                tilt = None;
+            }
+        }
+    }
+}
+
+/// Escurece/clareia `p` na cor `rgb` mantendo luz e sombra do sprite (referência: o laranja do corpo).
+fn tint(p: [u8; 4], rgb: [u8; 3]) -> [u8; 4] {
+    let f = p[0] as f32 / 217.0;
+    let c = |base: u8| (base as f32 * f).round().clamp(0.0, 255.0) as u8;
+    [c(rgb[0]), c(rgb[1]), c(rgb[2]), p[3]]
+}
+
+/// A linha `y` (px do quadro) é de perna? (abaixo do corpo: os 6 últimos px da arte acima do chão)
+fn sy_frame_is_leg(y: i32, sheet: &Sheet) -> bool {
+    let unit = (sheet.fw as f32 / 32.0).max(1.0);
+    y as f32 >= sheet.chair_anchor().1 as f32 - 6.0 * unit
+}
+
 /// Quanto a baleia afunda (px da arte): as perninhas viram cotocos.
 const WHALE_SINK: f32 = 3.0;
 
@@ -358,12 +395,14 @@ fn draw_egg<S: Surface>(s: &mut S, sheet: &Sheet, frame: (u32, u32), flip: bool,
         // crachá preso no canto de baixo do corpo, do lado oposto ao da planta (no meio ele pareceria uma boca)
         let w = badge[0].chars().count() as f32;
         let top = ground - (egg.badge_lift() + badge.len() as f32) * unit;
-        let left = cx - 8.2 * unit - w * unit * 0.1;
+        // a placa centralizada não espelha (o código `</>` continua legível quando ele anda para a esquerda)
+        let (bcx, bflip) = if egg.badge_centered() && flip { (sheet.fw as f32 - cx, false) } else { (cx, flip) };
+        let left = if egg.badge_centered() { bcx - w * unit / 2.0 } else { cx - 8.2 * unit - w * unit * 0.1 };
         for (ry, row) in badge.iter().enumerate() {
             for (rx, ch) in row.chars().enumerate() {
                 let Some(c) = easter::color(ch) else { continue };
                 let (x, y) = (left + rx as f32 * unit, top + ry as f32 * unit);
-                fill_frame_rect(s, sheet, flip, k, origin, (x, y, x + unit, y + unit), c);
+                fill_frame_rect(s, sheet, bflip, k, origin, (x, y, x + unit, y + unit), c);
             }
         }
     }
