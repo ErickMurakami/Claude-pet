@@ -73,7 +73,7 @@ hat = "none"               # none | cartola | bone | festa | coroa | natal | bru
 ```
 
 ### Trabalho no terminal
-O pet vigia as sessões do Claude Code (`~/.claude/projects/*/*.jsonl`, ou `$CLAUDE_CONFIG_DIR`): se alguma foi alterada nos últimos 2 min e a última mensagem não é uma resposta final, ele coloca o capacete e anda com a planta. Não precisa configurar hooks. Desligue com `watch_terminal = false`.
+O pet vigia as sessões do Claude Code (`~/.claude/projects/*/*.jsonl`, ou `$CLAUDE_CONFIG_DIR`): se alguma foi alterada nos últimos 2 min e a última mensagem não é uma resposta final, ele coloca o capacete e anda com a planta. Em chapéus duros (coroa, cartola, viking, policial, festa, bruxo…) o capacete não senta reto: fica **equilibrado numa quina e inclinado**. Não precisa configurar hooks. Desligue com `watch_terminal = false`.
 
 ## Sprites (gpt-image via Codex)
 `assets/pet.png` foi gerado pelo gpt-image através do Codex, usando o login do ChatGPT (sem API key).

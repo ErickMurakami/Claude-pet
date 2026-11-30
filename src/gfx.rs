@@ -113,15 +113,22 @@ pub fn draw_sprite<S: Surface>(
             s.fill_rect(sx0 + edge(x), sy0 + sink + edge(y), sx0 + edge(x + 1), sy0 + sink + edge(y + 1), p);
         }
     }
-    let mut hat_top = None;
+    let mut hat_box = None;
     if look.hat != Hat::None {
         let art = look.hat.art_at(look.time, look.airborne);
         let dy = look.hat.bob(look.time) * (sheet.fw as f32 / 32.0).max(1.0);
-        hat_top = draw_art(s, sheet, frame, flip, k, art, (sx0, sy0 + sink), None, dy);
+        hat_box = draw_art(s, sheet, frame, flip, k, art, (sx0, sy0 + sink), None, dy);
     }
     if look.working {
-        // capacete de obra: em cima do chapéu (se houver) ou direto na cabeça
-        draw_art(s, sheet, frame, flip, k, hats::HARD_HAT, (sx0, sy0 + sink), hat_top, 0.0);
+        let origin = (sx0, sy0 + sink);
+        match (hat_box, look.hat.hard_hat_tilt()) {
+            // chapéu duro: o capacete fica equilibrado na quina e inclinado
+            (Some(b), Some(deg)) => draw_art_rotated(s, hats::HARD_HAT, origin, k, &b, deg),
+            // senão: em cima do chapéu (se houver) ou direto na cabeça
+            _ => {
+                draw_art(s, sheet, frame, flip, k, hats::HARD_HAT, origin, hat_box.map(|b| b.top), 0.0);
+            }
+        }
         draw_blueprint(s, sheet, flip, k, (sx0, sy0));
     }
     if let Some(c) = &chair {
@@ -246,6 +253,57 @@ pub fn hat_thumbnail(hat: Hat) -> Option<Raster> {
     Some(r)
 }
 
+/// Onde uma peça foi desenhada (px do quadro): para apoiar outra nela.
+#[derive(Debug, Clone, Copy)]
+struct ArtBox {
+    left: f32,
+    top: f32,
+    unit: f32,
+    /// Primeira coluna preenchida da linha de cima (a quina onde algo pode se apoiar).
+    first_col: usize,
+}
+
+/// Desenha `art` girada `deg` graus (anti-horário: o lado direito sobe) em torno de um ponto de apoio na
+/// base, colocado na quina de cima, à esquerda, da peça `under`. Amostra pixel a pixel (sem buracos).
+fn draw_art_rotated<S: Surface>(s: &mut S, art: &[&str], origin: (i32, i32), k: f32, under: &ArtBox, deg: f32) {
+    let unit = under.unit;
+    let rows = art.len() as f32;
+    let cols = art.iter().map(|r| r.chars().count()).max().unwrap_or(0) as f32;
+    // ponto de apoio na arte: perto do canto inferior esquerdo, um pouco para dentro
+    let pivot_art = (2.0, rows - 0.3);
+    // onde ele fica no quadro: a quina de cima do chapéu de baixo (um tico para dentro)
+    let pivot_frame = (under.left + (under.first_col as f32 + 0.5) * unit, under.top + 1.3 * unit);
+    let (sin, cos) = deg.to_radians().sin_cos();
+    let to_screen = |fx: f32, fy: f32| (origin.0 as f32 + fx * k, origin.1 as f32 + fy * k);
+    let (px, py) = to_screen(pivot_frame.0, pivot_frame.1);
+    // caixa de busca na tela: os 4 cantos da arte girados
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for (ax, ay) in [(0.0, 0.0), (cols, 0.0), (0.0, rows), (cols, rows)] {
+        let (rx, ry) = ((ax - pivot_art.0) * unit, (ay - pivot_art.1) * unit);
+        let (dx, dy) = (rx * cos + ry * sin, -rx * sin + ry * cos);
+        let (sx, sy) = (px + dx * k, py + dy * k);
+        x0 = x0.min(sx);
+        y0 = y0.min(sy);
+        x1 = x1.max(sx);
+        y1 = y1.max(sy);
+    }
+    for y in y0.floor() as i32..=y1.ceil() as i32 {
+        for x in x0.floor() as i32..=x1.ceil() as i32 {
+            // inverso da rotação: do pixel da tela de volta para a arte
+            let (dx, dy) = ((x as f32 + 0.5 - px) / k, (y as f32 + 0.5 - py) / k);
+            let (rx, ry) = (dx * cos - dy * sin, dx * sin + dy * cos);
+            let (ax, ay) = (rx / unit + pivot_art.0, ry / unit + pivot_art.1);
+            if ax < 0.0 || ay < 0.0 {
+                continue;
+            }
+            let Some(ch) = art.get(ay as usize).and_then(|r| r.chars().nth(ax as usize)) else { continue };
+            if let Some(c) = hats::color(ch) {
+                s.put(x, y, c);
+            }
+        }
+    }
+}
+
 /// Planta baixa segurada ao lado do corpo, do lado para onde ele anda.
 fn draw_blueprint<S: Surface>(s: &mut S, sheet: &Sheet, flip: bool, k: f32, origin: (i32, i32)) {
     let (cx, ground) = sheet.chair_anchor();
@@ -286,7 +344,7 @@ fn draw_art<S: Surface>(
     origin: (i32, i32),
     on_top_of: Option<f32>,
     dy: f32,
-) -> Option<f32> {
+) -> Option<ArtBox> {
     let (cx, top) = sheet.head_anchor(frame)?;
     let unit = (sheet.fw as f32 / 32.0).max(1.0);
     let width = art.iter().map(|r| r.chars().count()).max().unwrap_or(0) as f32;
@@ -309,7 +367,8 @@ fn draw_art<S: Surface>(
             );
         }
     }
-    Some(y0)
+    let first_col = art.first().and_then(|r| r.chars().position(|c| c != '.')).unwrap_or(0);
+    Some(ArtBox { left, top: y0, unit, first_col })
 }
 
 /// Onde o balão ficou (caixa e origem do texto), para a plataforma escrever o texto.

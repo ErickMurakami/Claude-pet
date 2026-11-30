@@ -83,6 +83,22 @@ impl Hat {
         }
     }
 
+    /// Chapéus duros/pontudos: o capacete de obra não senta em cima, fica equilibrado numa quina
+    /// do chapéu, inclinado por este ângulo (graus). `None` = senta reto (chapéus macios ou sem chapéu).
+    pub fn hard_hat_tilt(self) -> Option<f32> {
+        match self {
+            Hat::Coroa => Some(20.0),
+            Hat::Cartola => Some(11.0),
+            Hat::Viking => Some(13.0),
+            Hat::Policial => Some(10.0),
+            Hat::Festa => Some(16.0),
+            Hat::Bruxo => Some(16.0),
+            Hat::Chifres => Some(12.0),
+            Hat::Gato => Some(12.0),
+            _ => None,
+        }
+    }
+
     /// Velocidade máxima de queda (fração da gravidade, em px/s por px/s²) para chapéus que seguram a queda.
     /// `None` = cai normalmente.
     pub fn fall_cap(self) -> Option<f32> {
@@ -370,6 +386,12 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn so_chapeus_duros_inclinam_o_capacete() {
+        assert!(Hat::Coroa.hard_hat_tilt().is_some());
+        assert!(Hat::Boina.hard_hat_tilt().is_none() && Hat::None.hard_hat_tilt().is_none());
     }
 
     #[test]
