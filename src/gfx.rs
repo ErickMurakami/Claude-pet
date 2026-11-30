@@ -226,6 +226,21 @@ impl ChairGeom {
     }
 }
 
+/// Miniatura do chapéu (1 px por pixel da arte; a UI amplia sem suavizar). None para "Nenhum".
+pub fn hat_thumbnail(hat: Hat) -> Option<Raster> {
+    let art = hat.art();
+    let w = art.iter().map(|r| r.chars().count()).max()? as i32;
+    let mut r = Raster::new(w, art.len() as i32);
+    for (y, row) in art.iter().enumerate() {
+        for (x, ch) in row.chars().enumerate() {
+            if let Some(c) = hats::color(ch) {
+                r.put(x as i32, y as i32, c);
+            }
+        }
+    }
+    Some(r)
+}
+
 /// Planta baixa segurada ao lado do corpo, do lado para onde ele anda.
 fn draw_blueprint<S: Surface>(s: &mut S, sheet: &Sheet, flip: bool, k: f32, origin: (i32, i32)) {
     let (cx, ground) = sheet.chair_anchor();

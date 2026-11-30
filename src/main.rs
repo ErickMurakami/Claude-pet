@@ -41,7 +41,7 @@ const FOOT_PAD_FRAC: f32 = 1.0 / 16.0;
 const GRAVITY: f32 = 2600.0;
 const CHAT_SIZE: [f32; 2] = [380.0, 520.0];
 const HOST_TITLE: &str = "ClaudePet Host";
-const CUSTOMIZE_SIZE: [f32; 2] = [380.0, 560.0];
+const CUSTOMIZE_SIZE: [f32; 2] = [400.0, 620.0];
 
 /// Janela "Personalizar": edição do nome e do chapéu antes de salvar.
 struct Customize {
@@ -76,6 +76,8 @@ struct PetApp {
     menu_pos: Option<Pos2>,
     menu_focused: bool,
     customize: Option<Customize>,
+    /// Miniaturas dos chapéus (criadas na primeira vez que a janela Personalizar abre).
+    hat_thumbs: Vec<(Hat, Option<egui::TextureHandle>)>,
     /// Posição (px lógicos) em que o chat abre.
     chat_pos: Pos2,
     icon: Arc<egui::IconData>,
@@ -128,6 +130,7 @@ impl PetApp {
             menu_pos: None,
             menu_focused: false,
             customize: None,
+            hat_thumbs: Vec::new(),
             chat_pos: pos2(100.0, 100.0),
             icon,
             claude_path: None,
@@ -522,6 +525,19 @@ impl PetApp {
             let tex = ctx.load_texture("customize-preview", self.preview_image(st.hat), egui::TextureOptions::NEAREST);
             st.preview = Some((st.hat, tex));
         }
+        if self.hat_thumbs.is_empty() {
+            self.hat_thumbs = hats::ALL
+                .iter()
+                .map(|&h| {
+                    let tex = gfx::hat_thumbnail(h).map(|r| {
+                        let img = egui::ColorImage::from_rgba_unmultiplied([r.w as usize, r.h as usize], &r.rgba);
+                        ctx.load_texture(format!("hat-{h:?}"), img, egui::TextureOptions::NEAREST)
+                    });
+                    (h, tex)
+                })
+                .collect();
+        }
+        let thumbs = &self.hat_thumbs;
         let dpi = self.dpi();
         let pos = pos2(
             (self.pet.x / dpi - CUSTOMIZE_SIZE[0] / 2.0)
@@ -557,10 +573,22 @@ impl PetApp {
                 }
                 ui.add_space(8.0);
                 ui.label("Chapéu");
-                egui::ScrollArea::vertical().max_height(230.0).show(ui, |ui| {
+                egui::ScrollArea::vertical().max_height(290.0).show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
-                        for h in hats::ALL {
-                            ui.selectable_value(&mut st.hat, h, h.label());
+                        for (h, tex) in thumbs {
+                            let label = egui::RichText::new(h.label()).small();
+                            let btn = match tex {
+                                Some(t) => {
+                                    // miniatura ampliada 3x sem suavizar, com altura fixa para alinhar os botões
+                                    let s = t.size_vec2() * 3.0;
+                                    egui::Button::image_and_text(egui::Image::new(t).fit_to_exact_size(s), label)
+                                }
+                                None => egui::Button::new(label),
+                            };
+                            let btn = btn.selected(st.hat == *h).min_size(egui::vec2(0.0, 42.0));
+                            if ui.add(btn).on_hover_text(h.label()).clicked() {
+                                st.hat = *h;
+                            }
                         }
                     });
                 });

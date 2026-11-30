@@ -19,7 +19,7 @@ filho. O uso conta no limite normal da sua assinatura.
 | Arremessar (arrastar e soltar em movimento) | Ele sai voando com a velocidade do seu gesto e **quica** nas laterais (os cantos da tela), no teto e no chão, até parar |
 | Chacoalhar (arrastar de um lado para o outro rápido) | Fica **zonzo**: olhos em espiral e estrelinhas girando |
 | Botão direito | Menu: Abrir chat · Personalizar · Dormir/Acordar · Fechar ClaudePet |
-| Personalizar (menu, bandeja ou botão 🎨 do chat) | Escolhe o **nome** do mascote e um entre **21 chapéus** (cartola, boné, festa, coroa, Natal, bruxo, chef, caubói, pirata, viking, boina, palha, sombrero, policial, marinheiro, gorro de lã, auréola, chifrinhos, orelhas de gato, coroa de flores, boné de hélice), com prévia. O nome aparece no chat e na personalidade do Claude |
+| Personalizar (menu, bandeja ou botão 🎨 do chat) | Escolhe o **nome** do mascote e um entre **21 chapéus** (cartola, boné, festa, coroa, Natal, bruxo, chef, caubói, pirata, viking, boina, palha, sombrero, policial, marinheiro, gorro de lã, auréola, chifrinhos, orelhas de gato, coroa de flores, boné de hélice), com prévia e miniatura de cada chapéu. O nome aparece no chat e na personalidade do Claude |
 | Clique enquanto dorme | Ele acorda |
 | Ícone na bandeja (Windows) | Abrir chat · Pausar · Abrir config · Recarregar config · Sair |
 
