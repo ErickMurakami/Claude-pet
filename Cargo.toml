@@ -22,3 +22,9 @@ ab_glyph = "0.2"
 ashpd = { version = "0.14.3", default-features = false, features = ["async-io", "screenshot"] }
 pollster = "1.0.3"
 epaint_default_fonts = "0.37.0"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true

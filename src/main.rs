@@ -30,7 +30,7 @@ use sprites::{FRAME, Sheet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 const CHAT_TITLE: &str = "ClaudePet Chat";
 /// Largura da janela do pet (px lógicos): cabe o balão.
@@ -459,7 +459,7 @@ impl PetApp {
 impl eframe::App for PetApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.tick(ctx);
-        ctx.request_repaint_after(Duration::from_millis(33));
+        ctx.request_repaint_after(self.pet.frame_interval(self.now()));
     }
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {

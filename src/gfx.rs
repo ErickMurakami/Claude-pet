@@ -20,6 +20,17 @@ pub struct Look {
     pub egg: Option<Egg>,
 }
 
+impl Look {
+    /// Tudo no visual que muda o desenho (o relógio só conta quando anima a hélice ou a auréola).
+    /// Duas `Look` com a mesma chave desenham exatamente a mesma imagem.
+    #[cfg_attr(windows, allow(dead_code))]
+    pub fn visual_key(&self) -> (Hat, Option<Egg>, bool, u32, bool, i32) {
+        let spin = self.hat.art_at(self.time, self.airborne).as_ptr() != self.hat.art().as_ptr();
+        let bob = (self.hat.bob(self.time) * 8.0).round() as i32;
+        (self.hat, self.egg, self.working, self.chair.to_bits(), spin, bob)
+    }
+}
+
 /// Imagem RGBA comum (prévia na janela de personalização e testes).
 pub struct Raster {
     pub w: i32,

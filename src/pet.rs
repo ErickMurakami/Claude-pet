@@ -331,6 +331,23 @@ impl Pet {
 }
 
 impl Pet {
+    /// Intervalo até o próximo quadro: rápido ao arrastar/voar, normal ao andar, calmo parado.
+    pub fn frame_interval(&self, now: f64) -> std::time::Duration {
+        use std::time::Duration;
+        let moving = self.state == State::Walk
+            || self.chair == Chair::Opening
+            || self.chair == Chair::Closing
+            || self.is_dizzy(now)
+            || (self.busy() && !self.paused && !self.sleeping && now >= self.work_pause_until);
+        if self.dragging || self.lift > 0.0 || self.vx != 0.0 || self.vy != 0.0 {
+            Duration::from_millis(16)
+        } else if moving && !self.paused && !self.sleeping {
+            Duration::from_millis(33)
+        } else {
+            Duration::from_millis(80)
+        }
+    }
+
     /// Ocupado: esperando o Claude do chat ou trabalhando num terminal.
     fn busy(&self) -> bool {
         self.thinking || self.terminal_busy
@@ -630,6 +647,19 @@ mod tests {
         step(&mut p, &mut t, 120.0, false);
         assert_eq!(p.chair, Chair::Sitting);
         assert_eq!(p.anim(t), "sleep");
+    }
+
+    #[test]
+    fn quadro_rapido_voando_e_calmo_parado() {
+        let mut p = Pet::new(500.0, 0.0, 999.0);
+        p.sleep();
+        let calm = p.frame_interval(1.0);
+        p.wake(1.0);
+        p.lift = 50.0;
+        assert!(p.frame_interval(1.0) < calm);
+        p.lift = 0.0;
+        p.sleep();
+        assert_eq!(p.frame_interval(1.0), calm);
     }
 
     #[test]

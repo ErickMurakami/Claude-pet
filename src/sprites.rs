@@ -27,6 +27,10 @@ pub struct Sheet {
     pub fw: u32,
     pub fh: u32,
     anims: HashMap<String, Anim>,
+    /// Topo da cabeça de cada quadro (linha * colunas + coluna), calculado uma vez ao carregar.
+    heads: Vec<Option<(i32, i32)>>,
+    /// (centro do corpo, chão) do primeiro quadro de "idle".
+    anchor: (i32, i32),
 }
 
 impl Sheet {
@@ -40,7 +44,7 @@ impl Sheet {
             return s;
         }
         let (img, anims) = procedural_sheet();
-        Self { img, fw: FRAME, fh: FRAME, anims }
+        Self { img, fw: FRAME, fh: FRAME, anims, heads: Vec::new(), anchor: (FRAME as i32 / 2, FRAME as i32) }.indexed()
     }
 
     fn load_assets() -> Option<Self> {
@@ -56,7 +60,8 @@ impl Sheet {
         if meta.frame_w == 0 || meta.frame_h == 0 || !meta.animations.contains_key("idle") {
             return None;
         }
-        Some(Self { img, fw: meta.frame_w, fh: meta.frame_h, anims: meta.animations })
+        let anchor = (meta.frame_w as i32 / 2, meta.frame_h as i32);
+        Some(Self { img, fw: meta.frame_w, fh: meta.frame_h, anims: meta.animations, heads: Vec::new(), anchor }.indexed())
     }
 
     /// Canto superior esquerdo (px) do frame atual da animação (cai para "idle" se não existir).
@@ -78,8 +83,27 @@ impl Sheet {
     /// (x do centro do corpo, y do chão) no quadro, medidos no primeiro quadro de "idle".
     /// A cadeira de praia é desenhada em relação a eles.
     pub fn chair_anchor(&self) -> (i32, i32) {
+        self.anchor
+    }
+
+    /// Calcula as tabelas de âncoras (uma vez, ao carregar) para o desenho não refazer a varredura a cada quadro.
+    fn indexed(mut self) -> Self {
+        let (cols, rows) = (self.cols(), (self.img.height() / self.fh).max(1));
+        self.heads = (0..rows)
+            .flat_map(|r| (0..cols).map(move |c| (c, r)))
+            .map(|(c, r)| self.compute_head_anchor((c * self.fw, r * self.fh)))
+            .collect();
+        self.anchor = self.compute_anchor();
+        self
+    }
+
+    fn cols(&self) -> u32 {
+        (self.img.width() / self.fw).max(1)
+    }
+
+    fn compute_anchor(&self) -> (i32, i32) {
         let frame = self.frame_origin("idle", 0.0);
-        let cx = self.head_anchor(frame).map_or(self.fw as i32 / 2, |(cx, _)| cx);
+        let cx = self.compute_head_anchor(frame).map_or(self.fw as i32 / 2, |(cx, _)| cx);
         let ground = (0..self.fh)
             .rev()
             .find(|&y| (0..self.fw).any(|x| self.img.get_pixel(frame.0 + x, frame.1 + y).0[3] > 200))
@@ -111,6 +135,14 @@ impl Sheet {
     /// Topo da cabeça no quadro: (x do centro, y da primeira linha do corpo), em px do quadro, sem espelhar.
     /// Ignora estrelinhas, "Z", pontinhos e a garra levantada olhando só para o laranja do corpo.
     pub fn head_anchor(&self, frame: (u32, u32)) -> Option<(i32, i32)> {
+        let idx = (frame.1 / self.fh) * self.cols() + frame.0 / self.fw;
+        match self.heads.get(idx as usize) {
+            Some(h) => *h,
+            None => self.compute_head_anchor(frame),
+        }
+    }
+
+    fn compute_head_anchor(&self, frame: (u32, u32)) -> Option<(i32, i32)> {
         let is_body = |x: u32, y: u32| {
             let p = self.img.get_pixel(frame.0 + x, frame.1 + y).0;
             p[3] > 200 && p[0] > 150 && p[0] as i32 > p[1] as i32 + 45 && p[2] < 125

@@ -5,6 +5,7 @@
 //! assistente (`stop_reason: end_turn`): ou é um pedido/resultado de ferramenta ainda sem resposta, ou o
 //! assistente parou para usar uma ferramenta. Não precisa configurar nada no Claude Code.
 
+use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,9 +15,9 @@ static BUSY: AtomicBool = AtomicBool::new(false);
 
 /// Sessão sem escrita há mais que isto é considerada parada (ferramentas longas podem ficar bem quietas).
 const STALE: Duration = Duration::from_secs(120);
-const POLL: Duration = Duration::from_secs(2);
+const POLL: Duration = Duration::from_secs(3);
 /// Quanto do final do arquivo ler para achar a última mensagem.
-const TAIL_BYTES: u64 = 256 * 1024;
+const TAIL_BYTES: u64 = 64 * 1024;
 
 pub fn busy() -> bool {
     BUSY.load(Ordering::Relaxed)
@@ -27,8 +28,9 @@ pub fn spawn(ignore_dir: PathBuf) {
     let Some(root) = projects_dir() else { return };
     let ignore = encode_project_dir(&ignore_dir);
     std::thread::spawn(move || {
+        let mut cache = Cache::new();
         loop {
-            BUSY.store(any_session_busy(&root, &ignore, SystemTime::now()), Ordering::Relaxed);
+            BUSY.store(any_session_busy(&root, &ignore, SystemTime::now(), &mut cache), Ordering::Relaxed);
             std::thread::sleep(POLL);
         }
     });
@@ -47,7 +49,11 @@ fn encode_project_dir(path: &Path) -> String {
     path.to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect()
 }
 
-fn any_session_busy(root: &Path, ignore: &str, now: SystemTime) -> bool {
+/// Resultado da última leitura de cada sessão, válido enquanto o arquivo não mudar (data e tamanho):
+/// arquivos parados não são lidos de novo a cada checagem.
+type Cache = HashMap<PathBuf, (SystemTime, u64, bool)>;
+
+fn any_session_busy(root: &Path, ignore: &str, now: SystemTime, cache: &mut Cache) -> bool {
     let Ok(projects) = std::fs::read_dir(root) else { return false };
     for project in projects.flatten() {
         if project.file_name().to_string_lossy() == ignore {
@@ -59,13 +65,21 @@ fn any_session_busy(root: &Path, ignore: &str, now: SystemTime) -> bool {
             if path.extension().is_none_or(|e| e != "jsonl") {
                 continue;
             }
-            let recent = f
-                .metadata()
-                .and_then(|m| m.modified())
-                .ok()
-                .and_then(|t| now.duration_since(t).ok())
-                .is_some_and(|age| age < STALE);
-            if recent && read_tail(&path).is_some_and(|t| last_turn_is_unfinished(&t)) {
+            let Ok(meta) = f.metadata() else { continue };
+            let Ok(modified) = meta.modified() else { continue };
+            if now.duration_since(modified).is_ok_and(|age| age >= STALE) {
+                cache.remove(&path);
+                continue;
+            }
+            let unfinished = match cache.get(&path) {
+                Some(&(m, len, res)) if m == modified && len == meta.len() => res,
+                _ => {
+                    let res = read_tail(&path).is_some_and(|t| last_turn_is_unfinished(&t));
+                    cache.insert(path.clone(), (modified, meta.len(), res));
+                    res
+                }
+            };
+            if unfinished {
                 return true;
             }
         }
@@ -158,10 +172,13 @@ mod tests {
             std::fs::write(dir.join(proj).join("s.jsonl"), tail(&lines)).unwrap();
         }
         let now = SystemTime::now();
-        assert!(any_session_busy(&dir, "-pet", now));
+        let mut cache = Cache::new();
+        assert!(any_session_busy(&dir, "-pet", now, &mut cache));
+        assert_eq!(cache.len(), 2, "lê só as sessões recentes (não a da pasta do pet)");
         std::fs::remove_dir_all(dir.join("-a")).unwrap();
-        assert!(!any_session_busy(&dir, "-pet", now), "só sobraram a do pet (ignorada) e a finalizada");
-        assert!(!any_session_busy(&dir, "-nenhuma", now + STALE * 2), "sessões antigas não contam");
+        assert!(!any_session_busy(&dir, "-pet", now, &mut cache), "só sobraram a do pet (ignorada) e a finalizada");
+        assert!(!any_session_busy(&dir, "-nenhuma", now + STALE * 2, &mut cache), "sessões antigas não contam");
+        assert!(!cache.contains_key(&dir.join("-b").join("s.jsonl")), "sessões velhas saem do cache");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

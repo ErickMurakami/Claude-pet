@@ -20,6 +20,17 @@ pub fn set_menu_sleeping(_sleeping: bool) {}
 const TEXT_COLOR: [f32; 3] = [0x2B as f32, 0x1B as f32, 0x17 as f32];
 const BUBBLE_FILL: [f32; 3] = [0xFF as f32, 0xF8 as f32, 0xF0 as f32];
 
+#[derive(PartialEq)]
+struct ContentKey {
+    frame: (u32, u32),
+    flip: bool,
+    k: u32,
+    size: (i32, i32),
+    bubble: Option<(String, bool)>,
+    look: (crate::hats::Hat, Option<crate::easter::Egg>, bool, u32, bool, i32),
+    dpi: u32,
+}
+
 pub struct PetWindow {
     win: Window,
     gc: Gcontext,
@@ -29,6 +40,8 @@ pub struct PetWindow {
     buf: Vec<u8>,
     last_sent: Vec<u8>,
     last_geom: (i32, i32, i32, i32),
+    /// O que o último desenho mostrava: se igual, só move a janela (sem redesenhar).
+    last_content: Option<ContentKey>,
     last_shape: Vec<(i16, i16, u16, u16)>,
     dirty: Arc<AtomicBool>,
     mapped: bool,
@@ -116,6 +129,7 @@ impl PetWindow {
             buf: Vec::new(),
             last_sent: Vec::new(),
             last_geom: (i32::MIN, 0, 0, 0),
+            last_content: None,
             last_shape: Vec::new(),
             dirty,
             mapped: false,
@@ -172,12 +186,23 @@ impl PetWindow {
         dpi: f32,
     ) {
         let Some(conn) = crate::win::conn() else { return };
-        self.ensure_buf(win_w, win_h);
-        self.buf.fill(0);
-
-        let sp = gfx::draw_sprite(self, sheet, frame, flip, k, look);
-        if let Some(b) = bubble {
-            self.draw_bubble(b, win_w / 2, sp.y0 + (sp.h as f32 * 0.16) as i32, dpi);
+        let key = ContentKey {
+            frame,
+            flip,
+            k: k.to_bits(),
+            size: (win_w, win_h),
+            bubble: bubble.as_ref().map(|b| (b.text.to_string(), b.tip)),
+            look: look.visual_key(),
+            dpi: dpi.to_bits(),
+        };
+        if self.last_content.as_ref() != Some(&key) || self.buf.is_empty() {
+            self.ensure_buf(win_w, win_h);
+            self.buf.fill(0);
+            let sp = gfx::draw_sprite(self, sheet, frame, flip, k, look);
+            if let Some(b) = bubble {
+                self.draw_bubble(b, win_w / 2, sp.y0 + (sp.h as f32 * 0.16) as i32, dpi);
+            }
+            self.last_content = Some(key);
         }
 
         let c = &conn.c;
