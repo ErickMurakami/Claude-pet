@@ -1,6 +1,7 @@
 //! Desenho em software compartilhado entre as plataformas: sprite e formato do balão.
 //! Cada plataforma só implementa `Surface` (um buffer BGRA pré-multiplicado) e desenha o texto.
 
+use crate::easter::{self, Egg};
 use crate::hats::{self, Hat};
 use crate::sprites::Sheet;
 
@@ -15,6 +16,8 @@ pub struct Look {
     /// Relógio (s) e se está no ar: animam a hélice e a auréola.
     pub time: f32,
     pub airborne: bool,
+    /// Easter egg do nome (crachá no peito, óculos, capacete azul).
+    pub egg: Option<Egg>,
 }
 
 /// Imagem RGBA comum (prévia na janela de personalização e testes).
@@ -113,6 +116,9 @@ pub fn draw_sprite<S: Surface>(
             s.fill_rect(sx0 + edge(x), sy0 + sink + edge(y), sx0 + edge(x + 1), sy0 + sink + edge(y + 1), p);
         }
     }
+    if let Some(egg) = look.egg {
+        draw_egg(s, sheet, frame, flip, k, egg, (sx0, sy0 + sink));
+    }
     let mut hat_box = None;
     if look.hat != Hat::None {
         let art = look.hat.art_at(look.time, look.airborne);
@@ -121,12 +127,13 @@ pub fn draw_sprite<S: Surface>(
     }
     if look.working {
         let origin = (sx0, sy0 + sink);
+        let helmet = if look.egg.is_some_and(Egg::blue_hard_hat) { easter::HARD_HAT_BLUE } else { hats::HARD_HAT };
         match (hat_box, look.hat.hard_hat_tilt()) {
             // chapéu duro: o capacete fica equilibrado na quina e inclinado
-            (Some(b), Some(deg)) => draw_art_rotated(s, hats::HARD_HAT, origin, k, &b, deg),
+            (Some(b), Some(deg)) => draw_art_rotated(s, helmet, origin, k, &b, deg),
             // senão: em cima do chapéu (se houver) ou direto na cabeça
             _ => {
-                draw_art(s, sheet, frame, flip, k, hats::HARD_HAT, origin, hat_box.map(|b| b.top), 0.0);
+                draw_art(s, sheet, frame, flip, k, helmet, origin, hat_box.map(|b| b.top), 0.0);
             }
         }
         draw_blueprint(s, sheet, flip, k, (sx0, sy0));
@@ -245,12 +252,71 @@ pub fn hat_thumbnail(hat: Hat) -> Option<Raster> {
     let mut r = Raster::new(w, art.len() as i32);
     for (y, row) in art.iter().enumerate() {
         for (x, ch) in row.chars().enumerate() {
-            if let Some(c) = hats::color(ch) {
+            if let Some(c) = crate::easter::color(ch) {
                 r.put(x as i32, y as i32, c);
             }
         }
     }
     Some(r)
+}
+
+/// Retângulo em px do quadro (já espelhado se `flip`), sempre com ao menos 1 px na tela.
+#[allow(clippy::too_many_arguments)]
+fn fill_frame_rect<S: Surface>(
+    s: &mut S,
+    sheet: &Sheet,
+    flip: bool,
+    k: f32,
+    origin: (i32, i32),
+    (x0, y0, x1, y1): (f32, f32, f32, f32),
+    c: [u8; 4],
+) {
+    let (x0, x1) = if flip { (sheet.fw as f32 - x1, sheet.fw as f32 - x0) } else { (x0, x1) };
+    let px = |v: f32| (v * k).round() as i32;
+    let (a, b) = (origin.0 + px(x0), origin.1 + px(y0));
+    s.fill_rect(a, b, (origin.0 + px(x1)).max(a + 1), (origin.1 + px(y1)).max(b + 1), c);
+}
+
+/// Detalhe do easter egg: crachá no peito ou óculos.
+fn draw_egg<S: Surface>(s: &mut S, sheet: &Sheet, frame: (u32, u32), flip: bool, k: f32, egg: Egg, origin: (i32, i32)) {
+    let unit = (sheet.fw as f32 / 32.0).max(1.0);
+    let (cx, ground) = sheet.chair_anchor();
+    let (cx, ground) = (cx as f32, ground as f32);
+    if let Some(badge) = egg.badge() {
+        // crachá preso no canto de baixo do corpo, do lado oposto ao da planta (no meio ele pareceria uma boca)
+        let w = badge[0].chars().count() as f32;
+        let top = ground - (5.5 + badge.len() as f32) * unit;
+        let left = cx - 8.2 * unit - w * unit * 0.1;
+        for (ry, row) in badge.iter().enumerate() {
+            for (rx, ch) in row.chars().enumerate() {
+                let Some(c) = easter::color(ch) else { continue };
+                let (x, y) = (left + rx as f32 * unit, top + ry as f32 * unit);
+                fill_frame_rect(s, sheet, flip, k, origin, (x, y, x + unit, y + unit), c);
+            }
+        }
+    }
+    if egg.goggles() {
+        let Some([l, r]) = sheet.eye_boxes(frame) else { return };
+        const FRAME: [u8; 4] = [0x3A, 0x3F, 0x55, 255];
+        const LENS: [u8; 4] = [0x8E, 0xB6, 0xF0, 255];
+        let pad = unit;
+        // tira que passa pela cabeça, atrás das lentes
+        let mid = (l.1 + l.3 + 2) as f32 / 2.0;
+        fill_frame_rect(s, sheet, flip, k, origin, (cx - 16.0, mid - unit * 0.5, cx + 16.0, mid + unit * 0.5), FRAME);
+        for (x0, y0, x1, y1) in [l, r] {
+            let (x0, y0, x1, y1) = (x0 as f32 - pad, y0 as f32 - pad, x1 as f32 + 1.0 + pad, y1 as f32 + 1.0 + pad);
+            // aro da lente (4 lados) e um brilhinho no canto
+            for rect in [
+                (x0, y0, x1, y0 + unit),
+                (x0, y1 - unit, x1, y1),
+                (x0, y0, x0 + unit, y1),
+                (x1 - unit, y0, x1, y1),
+            ] {
+                fill_frame_rect(s, sheet, flip, k, origin, rect, FRAME);
+            }
+            fill_frame_rect(s, sheet, flip, k, origin, (x0 + unit, y0 + unit, x0 + 2.0 * unit, y0 + 1.6 * unit), LENS);
+        }
+    }
 }
 
 /// Onde uma peça foi desenhada (px do quadro): para apoiar outra nela.
@@ -297,7 +363,7 @@ fn draw_art_rotated<S: Surface>(s: &mut S, art: &[&str], origin: (i32, i32), k: 
                 continue;
             }
             let Some(ch) = art.get(ay as usize).and_then(|r| r.chars().nth(ax as usize)) else { continue };
-            if let Some(c) = hats::color(ch) {
+            if let Some(c) = crate::easter::color(ch) {
                 s.put(x, y, c);
             }
         }
@@ -317,7 +383,7 @@ fn draw_blueprint<S: Surface>(s: &mut S, sheet: &Sheet, flip: bool, k: f32, orig
     let to_px = |v: f32| (v * k).round() as i32;
     for (ry, row) in art.iter().enumerate() {
         for (rx, ch) in row.chars().enumerate() {
-            let Some(c) = hats::color(ch) else { continue };
+            let Some(c) = crate::easter::color(ch) else { continue };
             let (fx0, fy0) = (left + rx as f32 * unit, top + ry as f32 * unit);
             s.fill_rect(
                 origin.0 + to_px(fx0),
@@ -356,7 +422,7 @@ fn draw_art<S: Surface>(
     let to_px = |v: f32| (v * k).round() as i32;
     for (ry, row) in art.iter().enumerate() {
         for (rx, ch) in row.chars().enumerate() {
-            let Some(c) = hats::color(ch) else { continue };
+            let Some(c) = crate::easter::color(ch) else { continue };
             let (fx0, fy0) = (left + rx as f32 * unit, y0 + ry as f32 * unit);
             s.fill_rect(
                 origin.0 + to_px(fx0),
@@ -554,6 +620,33 @@ mod tests {
                     for x in 0..cw {
                         let j = ((y * cw + x) * 4) as usize;
                         img.put(col * cw + x, row * ch + y, [cell.rgba[j], cell.rgba[j + 1], cell.rgba[j + 2], cell.rgba[j + 3]]);
+                    }
+                }
+            }
+        }
+        image::RgbaImage::from_raw(img.w as u32, img.h as u32, img.rgba).unwrap().save(out).unwrap();
+    }
+
+    /// Cada easter egg parado e andando, com e sem capacete de obra:
+    /// `CLAUDEPET_DUMP=/tmp/eggs.png cargo test gerar_previa_dos_eggs -- --ignored`
+    #[test]
+    #[ignore]
+    fn gerar_previa_dos_eggs() {
+        let Some(out) = std::env::var_os("CLAUDEPET_DUMP") else { return };
+        let sheet = Sheet::load();
+        const K: f32 = 3.0;
+        let eggs = [Egg::Bob, Egg::Codex, Egg::Grok, Egg::Gemini, Egg::ChatGpt, Egg::Copilot, Egg::Claude, Egg::Cursor, Egg::Perplexity, Egg::DeepSeek];
+        let (cw, ch) = ((sheet.fw as f32 * K) as i32 + 8, (sheet.fh as f32 * K) as i32 + 30);
+        let mut img = Raster::new(cw * eggs.len() as i32, ch * 3);
+        for (col, egg) in eggs.iter().enumerate() {
+            for (row, (anim, working, flip)) in [("idle", false, false), ("walk", true, true), ("idle", true, false)].into_iter().enumerate() {
+                let mut cell = Raster::new(cw, ch);
+                let frame = sheet.frame_origin(anim, 0.1);
+                draw_sprite(&mut cell, &sheet, frame, flip, K, &Look { egg: Some(*egg), working, ..Look::default() });
+                for y in 0..ch {
+                    for x in 0..cw {
+                        let j = ((y * cw + x) * 4) as usize;
+                        img.put(col as i32 * cw + x, row as i32 * ch + y, [cell.rgba[j], cell.rgba[j + 1], cell.rgba[j + 2], cell.rgba[j + 3]]);
                     }
                 }
             }

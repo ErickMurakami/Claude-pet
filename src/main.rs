@@ -4,6 +4,7 @@ mod capture;
 mod chat;
 mod claude;
 mod config;
+mod easter;
 mod events;
 mod gfx;
 mod hats;
@@ -50,7 +51,7 @@ const CUSTOMIZE_SIZE: [f32; 2] = [400.0, 620.0];
 struct Customize {
     name: String,
     hat: Hat,
-    preview: Option<(Hat, egui::TextureHandle)>,
+    preview: Option<(Hat, Option<easter::Egg>, egui::TextureHandle)>,
 }
 
 struct Startup {
@@ -185,8 +186,9 @@ impl PetApp {
             self.chat.push(
                 Role::Pet,
                 format!(
-                    "Oi! 👋 Sou o {}. Me pergunte qualquer coisa sobre o que está na sua tela.",
-                    self.cfg.pet_name
+                    "Oi! 👋 Sou o {}. {}Me pergunte qualquer coisa sobre o que está na sua tela.",
+                    self.cfg.pet_name,
+                    self.egg().and_then(|e| e.greeting()).map(|g| format!("{g} ")).unwrap_or_default()
                 ),
             );
         }
@@ -428,6 +430,7 @@ impl PetApp {
         petwin::set_menu_sleeping(self.pet.sleeping);
 
         // --- desenho ----------------------------------------------------------
+        let egg = self.egg();
         let Some(pw) = self.petwin.as_mut() else { return };
         let win_w = (WIN_W * dpi).round() as i32;
         let win_h = sprite_px as i32 + (BUBBLE_SPACE * dpi).round() as i32;
@@ -443,6 +446,7 @@ impl PetApp {
             working: self.pet.is_working(),
             time: now as f32,
             airborne: self.pet.lift > 0.0,
+            egg,
         };
         pw.render(&self.sheet, frame, self.pet.dir < 0.0, k, win_w, win_h, left, top, bubble, &look, dpi);
         if now - self.last_topmost > 3.0 {
@@ -511,6 +515,11 @@ impl eframe::App for PetApp {
 }
 
 impl PetApp {
+    /// Easter egg do nome atual, se estiverem ligados.
+    fn egg(&self) -> Option<easter::Egg> {
+        self.cfg.easter_eggs.then(|| easter::detect(&self.cfg.pet_name)).flatten()
+    }
+
     fn open_customize(&mut self, ctx: &egui::Context) {
         if self.customize.is_none() {
             self.customize = Some(Customize { name: self.cfg.pet_name.clone(), hat: self.cfg.hat, preview: None });
@@ -520,20 +529,22 @@ impl PetApp {
     }
 
     /// Imagem do mascote (parado, olhando para a frente) com o chapéu escolhido.
-    fn preview_image(&self, hat: Hat) -> egui::ColorImage {
+    fn preview_image(&self, hat: Hat, egg: Option<easter::Egg>) -> egui::ColorImage {
         const K: f32 = 2.5;
         let (fw, fh) = (self.sheet.fw as f32, self.sheet.fh as f32);
         let mut r = gfx::Raster::new((fw * K) as i32 + 20, (fh * K) as i32 + 40);
         let frame = self.sheet.frame_origin("idle", 0.0);
-        gfx::draw_sprite(&mut r, &self.sheet, frame, false, K, &Look { hat, ..Look::default() });
+        gfx::draw_sprite(&mut r, &self.sheet, frame, false, K, &Look { hat, egg, ..Look::default() });
         egui::ColorImage::from_rgba_unmultiplied([r.w as usize, r.h as usize], &r.rgba)
     }
 
     fn customize_window(&mut self, ctx: &egui::Context) {
         let Some(mut st) = self.customize.take() else { return };
-        if st.preview.as_ref().is_none_or(|(h, _)| *h != st.hat) {
-            let tex = ctx.load_texture("customize-preview", self.preview_image(st.hat), egui::TextureOptions::NEAREST);
-            st.preview = Some((st.hat, tex));
+        // a prévia acompanha o nome digitado (easter eggs aparecem ao vivo)
+        let egg = self.cfg.easter_eggs.then(|| easter::detect(&st.name)).flatten();
+        if st.preview.as_ref().is_none_or(|(h, e, _)| *h != st.hat || *e != egg) {
+            let tex = ctx.load_texture("customize-preview", self.preview_image(st.hat, egg), egui::TextureOptions::NEAREST);
+            st.preview = Some((st.hat, egg, tex));
         }
         if self.hat_thumbs.is_empty() {
             self.hat_thumbs = hats::ALL
@@ -579,7 +590,7 @@ impl PetApp {
             });
             egui::CentralPanel::default().show(ui, |ui| {
                 ui.vertical_centered(|ui| {
-                    if let Some((_, tex)) = &st.preview {
+                    if let Some((_, _, tex)) = &st.preview {
                         ui.add(egui::Image::new(tex).fit_to_exact_size(tex.size_vec2()));
                     }
                 });

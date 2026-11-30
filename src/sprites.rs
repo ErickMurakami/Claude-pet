@@ -87,6 +87,27 @@ impl Sheet {
         (cx, ground)
     }
 
+    /// Caixas (x0, y0, x1, y1, em px do quadro, sem espelhar) dos olhos esquerdo e direito: os pixels escuros
+    /// logo abaixo do topo da cabeça. Serve para encaixar óculos.
+    pub fn eye_boxes(&self, frame: (u32, u32)) -> Option<[(i32, i32, i32, i32); 2]> {
+        let (cx, top) = self.head_anchor(frame)?;
+        let mut boxes: [Option<(i32, i32, i32, i32)>; 2] = [None, None];
+        let y_end = (top + (self.fh as i32) / 3).min(self.fh as i32);
+        for y in top..y_end {
+            for x in (cx - 18).max(0)..(cx + 18).min(self.fw as i32) {
+                let p = self.img.get_pixel(frame.0 + x as u32, frame.1 + y as u32).0;
+                if p[3] > 200 && p[0] < 80 && p[1] < 80 && p[2] < 80 {
+                    let b = &mut boxes[usize::from(x >= cx)];
+                    *b = Some(match *b {
+                        None => (x, y, x, y),
+                        Some((x0, y0, x1, y1)) => (x0.min(x), y0.min(y), x1.max(x), y1.max(y)),
+                    });
+                }
+            }
+        }
+        Some([boxes[0]?, boxes[1]?])
+    }
+
     /// Topo da cabeça no quadro: (x do centro, y da primeira linha do corpo), em px do quadro, sem espelhar.
     /// Ignora estrelinhas, "Z", pontinhos e a garra levantada olhando só para o laranja do corpo.
     pub fn head_anchor(&self, frame: (u32, u32)) -> Option<(i32, i32)> {
