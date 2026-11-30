@@ -83,6 +83,29 @@ impl Hat {
         }
     }
 
+    /// Velocidade máxima de queda (fração da gravidade, em px/s por px/s²) para chapéus que seguram a queda.
+    /// `None` = cai normalmente.
+    pub fn fall_cap(self) -> Option<f32> {
+        match self {
+            Hat::Helice => Some(0.06), // hélice girando: desce planando devagar
+            Hat::Aureola => Some(0.14), // anjinho: cai de leve
+            _ => None,
+        }
+    }
+
+    /// Arte no instante `time` (s). A hélice gira (alterna as pás) enquanto ele está no ar.
+    pub fn art_at(self, time: f32, airborne: bool) -> &'static [&'static str] {
+        if self == Hat::Helice && airborne && ((time * 18.0) as i32) % 2 == 1 {
+            return HELICE_SPIN;
+        }
+        self.art()
+    }
+
+    /// Deslocamento vertical (px da arte) no instante `time`: a auréola flutua.
+    pub fn bob(self, time: f32) -> f32 {
+        if self == Hat::Aureola { (time * 3.0).sin() * 0.7 } else { 0.0 }
+    }
+
     /// Pixel art (cada caractere = 1 pixel da arte; ver `color`). Linhas de cima para baixo.
     pub fn art(self) -> &'static [&'static str] {
         match self {
@@ -303,6 +326,17 @@ pub fn color(ch: char) -> Option<[u8; 4]> {
     })
 }
 
+/// Boné de hélice com as pás "de lado" (segundo quadro da rotação).
+const HELICE_SPIN: &[&str] = &[
+    "....WWWWWW....",
+    "......DD......",
+    "..BBBBBBBBBB..",
+    ".BBBBBRRBBBBB.",
+    "BBBBBBBBBBBBB.",
+    "bbbbbbbbbbbbbb",
+    "..........VVVV",
+];
+
 /// Capacete de obra amarelo: vai por cima do chapéu escolhido enquanto o pet "trabalha" (esperando o Claude).
 pub const HARD_HAT: &[&str] = &[
     ".....YY.....",
@@ -336,6 +370,15 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn helice_gira_e_segura_a_queda() {
+        assert!(Hat::Helice.fall_cap().unwrap() < Hat::Aureola.fall_cap().unwrap());
+        assert_eq!(Hat::Cartola.fall_cap(), None);
+        assert_ne!(Hat::Helice.art_at(0.0, true), Hat::Helice.art_at(0.06, true), "pás alternam no ar");
+        assert_eq!(Hat::Helice.art_at(0.06, false), Hat::Helice.art(), "parado, não gira");
+        assert!(Hat::Aureola.bob(0.5).abs() <= 0.7 && Hat::Cartola.bob(0.5) == 0.0);
     }
 
     #[test]

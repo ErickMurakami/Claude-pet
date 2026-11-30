@@ -52,6 +52,8 @@ pub struct Pet {
     /// Altura acima do chão (px físicos), > 0 quando segurado/caindo.
     pub lift: f32,
     pub chair: Chair,
+    /// Velocidade máxima de queda (px/s) imposta pelo chapéu (hélice, auréola); `None` = normal.
+    pub fall_cap: Option<f32>,
     work_origin: f32,
     work_turn_at: f64,
     work_pause_until: f64,
@@ -96,6 +98,7 @@ impl Pet {
             vy: 0.0,
             vx: 0.0,
             chair: Chair::None,
+            fall_cap: None,
             work_origin: x,
             work_turn_at: 0.0,
             work_pause_until: 0.0,
@@ -452,6 +455,9 @@ impl Pet {
 
         // vertical
         self.vy += gravity * dt;
+        if let Some(cap) = self.fall_cap {
+            self.vy = self.vy.min(cap); // planando: não passa da velocidade-limite de descida
+        }
         self.lift -= self.vy * dt;
         if self.lift > max_lift {
             self.lift = max_lift;
@@ -671,6 +677,32 @@ mod tests {
         assert!(matches!(p.anim(t), "walk" | "think"));
         p.terminal_busy = false;
         assert!(!p.is_working());
+    }
+
+    #[test]
+    fn helice_desce_devagar_e_pousa_sem_quicar() {
+        let drop = |cap: Option<f32>| {
+            let mut p = Pet::new(500.0, 0.0, 999.0);
+            p.fall_cap = cap;
+            p.lift = 400.0;
+            let (mut t, mut bounced) = (0.0, false);
+            let mut landed_at = None;
+            while t < 12.0 {
+                t += 1.0 / 60.0;
+                p.update(1.0 / 60.0, t, BOUNDS, 40.0, G, 800.0, false, || 999.0);
+                if p.lift == 0.0 && landed_at.is_none() {
+                    landed_at = Some(t);
+                } else if landed_at.is_some() && p.lift > 0.0 {
+                    bounced = true;
+                }
+            }
+            (landed_at.unwrap(), bounced)
+        };
+        let (normal_t, normal_bounce) = drop(None);
+        let (glide_t, glide_bounce) = drop(Some(0.06 * G));
+        assert!(normal_bounce, "sem hélice quica");
+        assert!(glide_t > normal_t * 4.0, "com hélice leva bem mais tempo ({glide_t} vs {normal_t})");
+        assert!(!glide_bounce, "com hélice pousa suave, sem quicar");
     }
 
     const G: f32 = 2600.0;

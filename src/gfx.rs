@@ -12,6 +12,9 @@ pub struct Look {
     pub chair: f32,
     /// Trabalhando (esperando o Claude): capacete de obra por cima do chapéu e planta baixa na mão.
     pub working: bool,
+    /// Relógio (s) e se está no ar: animam a hélice e a auréola.
+    pub time: f32,
+    pub airborne: bool,
 }
 
 /// Imagem RGBA comum (prévia na janela de personalização e testes).
@@ -112,11 +115,13 @@ pub fn draw_sprite<S: Surface>(
     }
     let mut hat_top = None;
     if look.hat != Hat::None {
-        hat_top = draw_art(s, sheet, frame, flip, k, look.hat.art(), (sx0, sy0 + sink), None);
+        let art = look.hat.art_at(look.time, look.airborne);
+        let dy = look.hat.bob(look.time) * (sheet.fw as f32 / 32.0).max(1.0);
+        hat_top = draw_art(s, sheet, frame, flip, k, art, (sx0, sy0 + sink), None, dy);
     }
     if look.working {
         // capacete de obra: em cima do chapéu (se houver) ou direto na cabeça
-        draw_art(s, sheet, frame, flip, k, hats::HARD_HAT, (sx0, sy0 + sink), hat_top);
+        draw_art(s, sheet, frame, flip, k, hats::HARD_HAT, (sx0, sy0 + sink), hat_top, 0.0);
         draw_blueprint(s, sheet, flip, k, (sx0, sy0));
     }
     if let Some(c) = &chair {
@@ -280,6 +285,7 @@ fn draw_art<S: Surface>(
     art: &[&str],
     origin: (i32, i32),
     on_top_of: Option<f32>,
+    dy: f32,
 ) -> Option<f32> {
     let (cx, top) = sheet.head_anchor(frame)?;
     let unit = (sheet.fw as f32 / 32.0).max(1.0);
@@ -288,7 +294,7 @@ fn draw_art<S: Surface>(
     // base da arte um pouco para dentro da cabeça (o chapéu "abraça" o topo); empilhado: sobre o de baixo
     let base = on_top_of.map_or(top as f32 + unit, |t| t + unit * 1.5);
     let left = cx - width * unit / 2.0;
-    let y0 = base - art.len() as f32 * unit;
+    let y0 = base - art.len() as f32 * unit + dy;
     let to_px = |v: f32| (v * k).round() as i32;
     for (ry, row) in art.iter().enumerate() {
         for (rx, ch) in row.chars().enumerate() {
@@ -456,7 +462,7 @@ mod tests {
             for (row, hat) in [Hat::None, Hat::Coroa].iter().enumerate() {
                 let mut cell = Raster::new(cw, ch);
                 let frame = sheet.frame_origin("idle", 0.0);
-                draw_sprite(&mut cell, &sheet, frame, false, K, &Look { hat: *hat, chair: *open, working: false });
+                draw_sprite(&mut cell, &sheet, frame, false, K, &Look { hat: *hat, chair: *open, ..Look::default() });
                 for y in 0..ch {
                     for x in 0..cw {
                         let i = ((y * cw + x) * 4) as usize;
@@ -483,7 +489,7 @@ mod tests {
             for (i, hat) in hats::ALL.iter().enumerate() {
                 let mut cell = Raster::new(cw, ch);
                 let frame = sheet.frame_origin(if working { "walk" } else { "idle" }, 0.1);
-                draw_sprite(&mut cell, &sheet, frame, false, K, &Look { hat: *hat, chair: 0.0, working });
+                draw_sprite(&mut cell, &sheet, frame, false, K, &Look { hat: *hat, chair: 0.0, working, ..Look::default() });
                 let (col, row) = ((i % per_row) as i32, (i / per_row) as i32 + if working { 2 } else { 0 });
                 for y in 0..ch {
                     for x in 0..cw {
