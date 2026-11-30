@@ -14,7 +14,6 @@ pub enum Egg {
     Gemini,
     ChatGpt,
     Copilot,
-    Claude,
     Cursor,
     Perplexity,
     DeepSeek,
@@ -28,7 +27,6 @@ const ALIASES: &[(&[&str], Egg)] = &[
     (&["gemini"], Egg::Gemini),
     (&["chatgpt", "gpt", "gpt4", "gpt5", "openai"], Egg::ChatGpt),
     (&["copilot"], Egg::Copilot),
-    (&["claude"], Egg::Claude),
     (&["cursor"], Egg::Cursor),
     (&["perplexity"], Egg::Perplexity),
     (&["deepseek"], Egg::DeepSeek),
@@ -71,27 +69,40 @@ impl Egg {
             // prompt de terminal
             Egg::Codex => &[".kkkkk.", "kWkkkkk", "kkWkkkk", "kWkWWWk", ".kkkkk."],
             // círculo preto cortado por uma barra
-            Egg::Grok => &[".kkk.", "kkkWk", "kkWkk", "kWkkk", ".kkk."],
+            Egg::Grok => &[".kkkkk.", "kkkkkWk", "kkkkWWk", "kkkWWkk", "kkWWkkk", ".kkkkk."],
             // estrelinha de quatro pontas azul-roxa
             Egg::Gemini => &[".DDDDD.", "DDDBDDD", "DBBPBBD", "DDDPDDD", ".DDDDD."],
             // nó hexagonal verde
             Egg::ChatGpt => &[".eeeee.", "eeWWWee", "eWeeeWe", "eeWWWee", ".eeeee."],
             Egg::Copilot => return None, // usa óculos
-            // estrela de raios, em laranja sobre fundo escuro
-            Egg::Claude => &[".DDDDD.", "DADADAD", "DDAAADD", "DADADAD", ".DDDDD."],
             Egg::Cursor => &[".DDDDD.", "DDWWWDD", "DWWgWWD", "DDWWWDD", ".DDDDD."],
             Egg::Perplexity => &[".qqqqq.", "qqWqWqq", "qqqWqqq", "qqWqWqq", ".qqqqq."],
-            Egg::DeepSeek => &[".ddddd.", "ddddWdd", "dWWWWWd", "ddWWWdd", ".ddddd."],
+            Egg::DeepSeek => return None, // vira uma baleia inteira
         })
+    }
+
+    /// Altura (px da arte) da base do crachá acima do chão.
+    pub fn badge_lift(self) -> f32 {
+        if self == Egg::Grok { 4.5 } else { 5.5 }
+    }
+
+    /// O DeepSeek vira uma baleia: corpo azul, barriga clara, rabo e perninhas curtas.
+    pub fn whale(self) -> bool {
+        self == Egg::DeepSeek
     }
 
     pub fn goggles(self) -> bool {
         self == Egg::Copilot
     }
 
-    /// O IBM Bob usa capacete azul.
-    pub fn blue_hard_hat(self) -> bool {
-        self == Egg::Bob
+    /// Peça que substitui o capacete de obra amarelo quando ele está trabalhando.
+    pub fn work_hat(self) -> Option<&'static [&'static str]> {
+        match self {
+            Egg::Bob => Some(HARD_HAT_BLUE),    // o IBM Bob usa capacete azul
+            Egg::Codex => Some(HARD_HAT_BLACK), // capacete preto
+            Egg::Grok => Some(GROK_LOGO),       // o capacete vira a logo do Grok
+            _ => None,
+        }
     }
 
     pub fn greeting(self) -> Option<&'static str> {
@@ -112,6 +123,32 @@ pub const HARD_HAT_BLUE: &[&str] = &[
     "bbbbbbbbbbbb",
 ];
 
+/// Capacete de obra preto do Codex.
+pub const HARD_HAT_BLACK: &[&str] = &[
+    ".....kk.....",
+    "...kkkkkk...",
+    "..kkGkkkkk..",
+    ".kkGkkkkkkk.",
+    ".kkkkkkkkkk.",
+    "DDDDDDDDDDDD",
+];
+
+/// Logo do Grok usada como chapéu: disco preto cortado por uma barra.
+pub const GROK_LOGO: &[&str] = &[
+    "..kkkkk..",
+    ".kkkkkWk.",
+    "kkkkkWWkk",
+    "kkkkWWkkk",
+    "kkkWWkkkk",
+    "kkWWkkkkk",
+    "kkWkkkkkk",
+    ".kkkkkkk.",
+    "..kkkkk..",
+];
+
+/// Rabo da baleia (DeepSeek), do lado de trás do corpo.
+pub const WHALE_TAIL: &[&str] = &["dd...dd", "ddd.ddd", ".ddddd.", "..bbb..", "...b..."];
+
 /// Cores extras (as comuns vêm de `hats::color`).
 pub fn color(ch: char) -> Option<[u8; 4]> {
     Some(match ch {
@@ -129,14 +166,13 @@ pub fn color(ch: char) -> Option<[u8; 4]> {
 mod tests {
     use super::*;
 
-    const ALL: [Egg; 10] = [
+    const ALL: [Egg; 9] = [
         Egg::Bob,
         Egg::Codex,
         Egg::Grok,
         Egg::Gemini,
         Egg::ChatGpt,
         Egg::Copilot,
-        Egg::Claude,
         Egg::Cursor,
         Egg::Perplexity,
         Egg::DeepSeek,
@@ -166,24 +202,32 @@ mod tests {
     }
 
     #[test]
-    fn capacete_azul_tem_a_mesma_forma_do_amarelo() {
-        assert_eq!(HARD_HAT_BLUE.len(), crate::hats::HARD_HAT.len());
+    fn capacetes_dos_eggs_tem_cores_validas() {
+        for art in [HARD_HAT_BLUE, HARD_HAT_BLACK, GROK_LOGO, WHALE_TAIL] {
+            assert!(art.iter().flat_map(|r| r.chars()).all(|c| c == '.' || color(c).is_some()));
+        }
         for (a, b) in HARD_HAT_BLUE.iter().zip(crate::hats::HARD_HAT) {
             assert_eq!(a.chars().count(), b.chars().count());
-            assert!(a.chars().all(|c| c == '.' || color(c).is_some()));
         }
+        assert!(Egg::Bob.work_hat().is_some() && Egg::Codex.work_hat().is_some() && Egg::Grok.work_hat().is_some());
+        assert!(Egg::Gemini.work_hat().is_none());
+    }
+
+    #[test]
+    fn claude_nao_muda_nada() {
+        assert_eq!(detect("Claude"), None);
     }
 
     #[test]
     fn crachas_tem_formato_e_cores_validos() {
         for egg in ALL {
             let Some(badge) = egg.badge() else {
-                assert!(egg.goggles());
+                assert!(egg.goggles() || egg.whale());
                 continue;
             };
             let w = badge[0].chars().count();
             assert!(badge.iter().all(|r| r.chars().count() == w), "{egg:?}: linhas de larguras diferentes");
-            assert!(badge.len() <= 5, "{egg:?}: não cabe no peito");
+            assert!(badge.len() <= 6, "{egg:?}: não cabe no peito");
             for ch in badge.iter().flat_map(|r| r.chars()) {
                 assert!(ch == '.' || color(ch).is_some(), "{egg:?}: '{ch}' sem cor");
             }

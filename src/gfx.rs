@@ -116,24 +116,39 @@ pub fn draw_sprite<S: Surface>(
     } else {
         0
     };
+    let whale = look.egg.is_some_and(Egg::whale);
+    // baleia: as perninhas encurtam (o corpo desce e o que passa do chão é cortado)
+    let sink = if whale {
+        let unit = (sheet.fw as f32 / 32.0).max(1.0);
+        sink + (WHALE_SINK * unit * k).round() as i32
+    } else {
+        sink
+    };
+    let ground_y = sy0 + edge(sheet.chair_anchor().1);
     let chair = (look.chair > 0.0).then(|| ChairGeom::new(sheet, k, look.chair, (sx0, sy0)));
     if let Some(c) = &chair {
         c.draw(s, ChairLayer::Back);
     }
     // sentado, as perninhas ficam escondidas embaixo do assento: não desenha abaixo dele
-    let clip_y = match &chair {
-        Some(c) if sink > 0 => c.seat_bottom_y(),
+    let mut clip_y = match &chair {
+        Some(c) if look.chair > 0.5 => c.seat_bottom_y(),
         _ => i32::MAX,
     };
+    if whale {
+        clip_y = clip_y.min(ground_y);
+    }
     for y in 0..fh {
         if sy0 + sink + edge(y) >= clip_y {
             break;
         }
         for x in 0..fw {
             let srcx = if flip { fw - 1 - x } else { x };
-            let p = sheet.img.get_pixel(frame.0 + srcx as u32, frame.1 + y as u32).0;
+            let mut p = sheet.img.get_pixel(frame.0 + srcx as u32, frame.1 + y as u32).0;
             if p[3] == 0 {
                 continue;
+            }
+            if whale {
+                p = whale_tint(p);
             }
             s.fill_rect(sx0 + edge(x), sy0 + sink + edge(y), sx0 + edge(x + 1), sy0 + sink + edge(y + 1), p);
         }
@@ -149,20 +164,30 @@ pub fn draw_sprite<S: Surface>(
     }
     if look.working {
         let origin = (sx0, sy0 + sink);
-        // na hora de cozinhar: chapéu de cozinheiro no lugar do capacete e frigideira no lugar da planta
-        let helmet = if look.cooking {
-            Hat::Chef.art()
-        } else if look.egg.is_some_and(Egg::blue_hard_hat) {
-            easter::HARD_HAT_BLUE
+        // Pilha de chapéus, de baixo para cima: o escolhido, o de trabalho (capacete; ou o do easter egg:
+        // azul, preto, logo do Grok) e, na hora de cozinhar, o de cozinheiro. Sem peça de easter egg, o
+        // cozinheiro ocupa o lugar do capacete.
+        let special = look.egg.and_then(Egg::work_hat);
+        let mut pieces: Vec<&[&str]> = Vec::new();
+        if look.cooking {
+            pieces.extend(special);
+            pieces.push(Hat::Chef.art());
         } else {
-            hats::HARD_HAT
-        };
-        match (hat_box, look.hat.hard_hat_tilt()) {
-            // chapéu duro: o capacete fica equilibrado na quina e inclinado
-            (Some(b), Some(deg)) => draw_art_rotated(s, helmet, origin, k, &b, deg),
-            // senão: em cima do chapéu (se houver) ou direto na cabeça
-            _ => {
-                draw_art(s, sheet, frame, flip, k, helmet, origin, hat_box.map(|b| b.top), 0.0);
+            pieces.push(special.unwrap_or(hats::HARD_HAT));
+        }
+        let (mut below, mut tilt) = (hat_box, look.hat.hard_hat_tilt());
+        for art in pieces {
+            match (below, tilt) {
+                // base dura: a peça fica equilibrada na quina e inclinada; a próxima compensa um pouco
+                (Some(b), Some(deg)) => {
+                    below = Some(draw_art_rotated(s, art, origin, k, &b, deg));
+                    tilt = Some(-deg * 0.5);
+                }
+                // senão: empilha reto sobre o de baixo (ou direto na cabeça)
+                _ => {
+                    below = draw_art(s, sheet, frame, flip, k, art, origin, below.map(|b| b.top), 0.0);
+                    tilt = None;
+                }
             }
         }
         if look.cooking {
@@ -310,7 +335,21 @@ fn fill_frame_rect<S: Surface>(
     s.fill_rect(a, b, (origin.0 + px(x1)).max(a + 1), (origin.1 + px(y1)).max(b + 1), c);
 }
 
-/// Detalhe do easter egg: crachá no peito ou óculos.
+/// Quanto a baleia afunda (px da arte): as perninhas viram cotocos.
+const WHALE_SINK: f32 = 3.0;
+
+/// Pinta o laranja do corpo de azul-baleia, mantendo luz e sombra do sprite (olhos e enfeites ficam como estão).
+fn whale_tint(p: [u8; 4]) -> [u8; 4] {
+    let is_body = p[0] > 150 && p[0] as i32 > p[1] as i32 + 45 && p[2] < 125;
+    if !is_body {
+        return p;
+    }
+    let f = p[0] as f32 / 217.0; // 217 = vermelho do corpo; sombras < 1, brilhos > 1
+    let c = |base: f32| (base * f).round().clamp(0.0, 255.0) as u8;
+    [c(0x4D as f32 * 0.95), c(0x6B as f32 * 0.95), c(0xE0 as f32), p[3]]
+}
+
+/// Detalhe do easter egg: crachá no peito, óculos ou as partes da baleia.
 fn draw_egg<S: Surface>(s: &mut S, sheet: &Sheet, frame: (u32, u32), flip: bool, k: f32, egg: Egg, origin: (i32, i32)) {
     let unit = (sheet.fw as f32 / 32.0).max(1.0);
     let (cx, ground) = sheet.chair_anchor();
@@ -318,9 +357,24 @@ fn draw_egg<S: Surface>(s: &mut S, sheet: &Sheet, frame: (u32, u32), flip: bool,
     if let Some(badge) = egg.badge() {
         // crachá preso no canto de baixo do corpo, do lado oposto ao da planta (no meio ele pareceria uma boca)
         let w = badge[0].chars().count() as f32;
-        let top = ground - (5.5 + badge.len() as f32) * unit;
+        let top = ground - (egg.badge_lift() + badge.len() as f32) * unit;
         let left = cx - 8.2 * unit - w * unit * 0.1;
         for (ry, row) in badge.iter().enumerate() {
+            for (rx, ch) in row.chars().enumerate() {
+                let Some(c) = easter::color(ch) else { continue };
+                let (x, y) = (left + rx as f32 * unit, top + ry as f32 * unit);
+                fill_frame_rect(s, sheet, flip, k, origin, (x, y, x + unit, y + unit), c);
+            }
+        }
+    }
+    if egg.whale() {
+        // barriga clara na parte de baixo do corpo e o rabo do lado de trás (oposto ao que ele olha)
+        let belly = [0xDC, 0xE8, 0xFF, 255];
+        fill_frame_rect(s, sheet, flip, k, origin, (cx - 8.0 * unit, ground - 9.0 * unit, cx + 8.0 * unit, ground - 6.0 * unit), belly);
+        let tail = easter::WHALE_TAIL;
+        let left = cx - (8.0 + tail[0].chars().count() as f32 + 0.5) * unit;
+        let top = ground - (5.0 + tail.len() as f32) * unit;
+        for (ry, row) in tail.iter().enumerate() {
             for (rx, ch) in row.chars().enumerate() {
                 let Some(c) = easter::color(ch) else { continue };
                 let (x, y) = (left + rx as f32 * unit, top + ry as f32 * unit);
@@ -364,7 +418,14 @@ struct ArtBox {
 
 /// Desenha `art` girada `deg` graus (anti-horário: o lado direito sobe) em torno de um ponto de apoio na
 /// base, colocado na quina de cima, à esquerda, da peça `under`. Amostra pixel a pixel (sem buracos).
-fn draw_art_rotated<S: Surface>(s: &mut S, art: &[&str], origin: (i32, i32), k: f32, under: &ArtBox, deg: f32) {
+fn draw_art_rotated<S: Surface>(
+    s: &mut S,
+    art: &[&str],
+    origin: (i32, i32),
+    k: f32,
+    under: &ArtBox,
+    deg: f32,
+) -> ArtBox {
     let unit = under.unit;
     let rows = art.len() as f32;
     let cols = art.iter().map(|r| r.chars().count()).max().unwrap_or(0) as f32;
@@ -396,11 +457,13 @@ fn draw_art_rotated<S: Surface>(s: &mut S, art: &[&str], origin: (i32, i32), k: 
                 continue;
             }
             let Some(ch) = art.get(ay as usize).and_then(|r| r.chars().nth(ax as usize)) else { continue };
-            if let Some(c) = crate::easter::color(ch) {
+            if let Some(c) = easter::color(ch) {
                 s.put(x, y, c);
             }
         }
     }
+    // caixa aproximada da peça girada, para empilhar outra por cima
+    ArtBox { left: under.left, top: under.top - (rows - 1.0) * unit, unit, first_col: under.first_col }
 }
 
 /// Objeto segurado ao lado do corpo, do lado para onde ele anda (planta baixa, frigideira).
@@ -669,7 +732,7 @@ mod tests {
         let Some(out) = std::env::var_os("CLAUDEPET_DUMP") else { return };
         let sheet = Sheet::load();
         const K: f32 = 3.0;
-        let eggs = [Egg::Bob, Egg::Codex, Egg::Grok, Egg::Gemini, Egg::ChatGpt, Egg::Copilot, Egg::Claude, Egg::Cursor, Egg::Perplexity, Egg::DeepSeek];
+        let eggs = [Egg::Bob, Egg::Codex, Egg::Grok, Egg::Gemini, Egg::ChatGpt, Egg::Copilot, Egg::Cursor, Egg::Perplexity, Egg::DeepSeek];
         let (cw, ch) = ((sheet.fw as f32 * K) as i32 + 8, (sheet.fh as f32 * K) as i32 + 30);
         let mut img = Raster::new(cw * eggs.len() as i32, ch * 3);
         for (col, egg) in eggs.iter().enumerate() {
@@ -714,11 +777,12 @@ mod tests {
             let name = format!("cook_{hat:?}_{}.png", (t * 100.0) as i32).to_lowercase();
             save(name, "walk", false, Look { hat, working: true, cooking: true, time: t, ..Look::default() });
         }
-        let eggs = [Egg::Bob, Egg::Codex, Egg::Grok, Egg::Gemini, Egg::ChatGpt, Egg::Copilot, Egg::Claude, Egg::Cursor, Egg::Perplexity, Egg::DeepSeek];
+        let eggs = [Egg::Bob, Egg::Codex, Egg::Grok, Egg::Gemini, Egg::ChatGpt, Egg::Copilot, Egg::Cursor, Egg::Perplexity, Egg::DeepSeek];
         for egg in eggs {
             let look = Look { egg: Some(egg), ..Look::default() };
             save(format!("egg_{egg:?}_idle.png").to_lowercase(), "idle", false, look);
             save(format!("egg_{egg:?}_work.png").to_lowercase(), "walk", true, Look { working: true, ..look });
+            save(format!("egg_{egg:?}_cook.png").to_lowercase(), "walk", true, Look { working: true, cooking: true, ..look });
         }
     }
 }
