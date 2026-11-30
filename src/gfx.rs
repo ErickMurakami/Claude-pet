@@ -664,4 +664,34 @@ mod tests {
         }
         image::RgbaImage::from_raw(img.w as u32, img.h as u32, img.rgba).unwrap().save(out).unwrap();
     }
+
+    /// Imagens da documentação: um PNG por chapéu e por easter egg na pasta indicada
+    /// `CLAUDEPET_DOCS=/tmp/img cargo test gerar_imagens_da_documentacao -- --ignored`
+    #[test]
+    #[ignore]
+    fn gerar_imagens_da_documentacao() {
+        let Some(dir) = std::env::var_os("CLAUDEPET_DOCS") else { return };
+        let dir = std::path::PathBuf::from(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let sheet = Sheet::load();
+        const K: f32 = 3.0;
+        let (cw, ch) = ((sheet.fw as f32 * K) as i32, (sheet.fh as f32 * K) as i32 + 36);
+        let save = |name: String, anim: &str, flip: bool, look: Look| {
+            let mut cell = Raster::new(cw, ch);
+            draw_sprite(&mut cell, &sheet, sheet.frame_origin(anim, 0.1), flip, K, &look);
+            image::RgbaImage::from_raw(cw as u32, ch as u32, cell.rgba).unwrap().save(dir.join(name)).unwrap();
+        };
+        for hat in hats::ALL {
+            save(format!("hat_{hat:?}.png").to_lowercase(), "idle", false, Look { hat, ..Look::default() });
+        }
+        for hat in [Hat::None, Hat::Coroa, Hat::Cartola, Hat::Festa, Hat::Boina] {
+            save(format!("work_{hat:?}.png").to_lowercase(), "walk", false, Look { hat, working: true, ..Look::default() });
+        }
+        let eggs = [Egg::Bob, Egg::Codex, Egg::Grok, Egg::Gemini, Egg::ChatGpt, Egg::Copilot, Egg::Claude, Egg::Cursor, Egg::Perplexity, Egg::DeepSeek];
+        for egg in eggs {
+            let look = Look { egg: Some(egg), ..Look::default() };
+            save(format!("egg_{egg:?}_idle.png").to_lowercase(), "idle", false, look);
+            save(format!("egg_{egg:?}_work.png").to_lowercase(), "walk", true, Look { working: true, ..look });
+        }
+    }
 }
